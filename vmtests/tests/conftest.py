@@ -382,6 +382,8 @@ class VM:
             str(self.vmm.ssh_key),
             "-F",
             "none",
+            "-oPasswordAuthentication=no",
+            "-oPubkeyAuthentication=yes",
             "-oStrictHostKeyChecking=off",
             "-oUserKnownHostsFile=/dev/null",
         ]
