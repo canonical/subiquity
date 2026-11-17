@@ -100,8 +100,27 @@ class VM:
         """
         The dictionary representation of `lsblk -Jb`.
         """
-        sp = self.ssh(["lsblk", "-Jb", "/dev/vda"])
+        sp = self.ssh(["lsblk", "-JOb", "/dev/vda"])
         return json.loads(sp.stdout.decode())
+
+    def zpool_list(self) -> list:
+        """
+        The list of pools from `zpool list -H`.
+        """
+        sp = self.ssh(["sudo", "zpool", "list", "-H", "-o", "name"])
+        return sp.stdout.decode().split()
+
+    def zfs_mountpoints(self) -> dict:
+        """
+        A mapping of mountpoint -> dataset name from `zfs list -H -o name,mountpoint`.
+        """
+        sp = self.ssh(["sudo", "zfs", "list", "-H", "-o", "name,mountpoint"])
+        result = {}
+        for line in sp.stdout.decode().splitlines():
+            name, _, mountpoint = line.partition("\t")
+            if mountpoint and mountpoint != "-":
+                result[mountpoint] = name
+        return result
 
     def reboot(self) -> None:
         """
