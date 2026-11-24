@@ -1416,6 +1416,26 @@ class TestRenderActions(unittest.TestCase):
         self.assertEqual(rendered_by_id[vol_id]["type"], "device")
         self.assertEqual(rendered_by_id[vol_id]["path"], "/dev/vda1")
 
+    @parameterized.expand(
+        (
+            (ActionRenderMode.DEVICES, False),
+            (ActionRenderMode.FORMAT_MOUNT, True),
+        )
+    )
+    def test_render_subvolumes(self, mode: ActionRenderMode, rendered: bool):
+        model = make_model(FirmwareType.NONE)
+        disk1 = make_disk(model, preserve=True)
+        disk1p1 = make_partition(model, disk1, preserve=True)
+        disk1p1.path = "/dev/vda1"
+        fs = model.add_filesystem(disk1p1, "btrfs")
+        subvol = model.add_subvolume(fs, "@")
+        model.add_mount(fs, "/")
+        actions = model._render_actions(mode)
+        rendered_by_id = {action["id"]: action for action in actions}
+        self.assertEqual(rendered, subvol.id in rendered_by_id)
+        if rendered:
+            self.assertEqual("subvolume", rendered_by_id[subvol.id]["type"])
+
     def test_render_includes_all_partitions(self):
         model = make_model(FirmwareType.NONE)
         disk1 = make_disk(model, preserve=True)
