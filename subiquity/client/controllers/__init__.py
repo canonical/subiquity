@@ -22,6 +22,7 @@ from .mirror import MirrorController
 from .network import NetworkController
 from .progress import ProgressController
 from .proxy import ProxyController
+from .recovery_key import RecoveryKeyController
 from .refresh import RefreshController
 from .serial import SerialController
 from .snaplist import SnapListController
@@ -42,6 +43,7 @@ __all__ = [
     "NetworkController",
     "ProgressController",
     "ProxyController",
+    "RecoveryKeyController",
     "RefreshController",
     "RepeatedController",
     "SerialController",

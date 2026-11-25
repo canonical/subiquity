@@ -111,6 +111,7 @@ class SubiquityClient(TuiApplication):
             "SSH",
             "Drivers",
             "SnapList",
+            "RecoveryKey",
             "Progress",
         ],
         "core": [
