@@ -307,7 +307,7 @@ class PartitionStretchy(Stretchy):
             if not boot.is_esp(partition):
                 initial.update(initial_data_for_fs(self.partition.fs()))
             else:
-                if partition.fs() and partition.fs().mount():
+                if partition.fs() and partition.fs().is_mounted():
                     initial["mount"] = "/boot/efi"
                 else:
                     initial["mount"] = None
@@ -463,10 +463,7 @@ class PartitionStretchy(Stretchy):
         if self.partition is not None and boot.is_esp(self.partition):
             if self.partition.original_fstype() is None:
                 spec["fstype"] = self.partition.fs().fstype
-            if self.partition.fs().mount() is not None:
-                spec["mount"] = self.partition.fs().mount().path
-            else:
-                spec["mount"] = None
+            spec["mount"] = next(iter(self.partition.mount_paths), None)
         if isinstance(self.disk, LVM_VolGroup):
             handler = self.controller.logical_volume_handler
         else:

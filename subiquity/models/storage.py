@@ -635,10 +635,10 @@ class _Formattable(ABC):
         return self._fs.fstype
 
     @property
-    def mount(self) -> Optional[str]:
-        if not self._fs or not self._fs._mount:
-            return None
-        return self._fs._mount.path
+    def mount_paths(self) -> List[str]:
+        if not self._fs:
+            return []
+        return sorted(m.path for m in self._fs.mounts())
 
     @property
     @abstractmethod
@@ -887,7 +887,7 @@ class Disk(_Device):
             return False
         if self._fs is not None:
             if self._fs.preserve:
-                return self._fs._mount is None
+                return not self._fs.is_mounted()
             return False
         if self._constructed_device is not None:
             return False
@@ -1014,7 +1014,7 @@ class Partition(_Formattable):
             return False
         if self._fs is not None:
             if self._fs.preserve:
-                return self._fs._mount is None
+                return not self._fs.is_mounted()
             return False
         if self._constructed_device is not None:
             return False
@@ -1134,7 +1134,7 @@ class Raid(_Device):
     def ok_for_raid(self):
         if self._fs is not None:
             if self._fs.preserve:
-                return self._fs._mount is None
+                return not self._fs.is_mounted()
             return False
         if self._constructed_device is not None:
             return False
@@ -1333,7 +1333,7 @@ class DM_Crypt(_Formattable):
     def ok_for_raid(self):
         if self._fs is not None:
             if self._fs.preserve:
-                return self._fs._mount is None
+                return not self._fs.is_mounted()
             return False
         if self._constructed_device is not None:
             return False
@@ -1378,15 +1378,21 @@ class Filesystem:
     preserve: bool = False
     extra_options: Optional[List[str]] = None
 
-    _mount: Optional["Mount"] = attributes.backlink()
+    _mounts: List["Mount"] = attributes.backlink(default=attr.Factory(list))
     _subvolumes: List["Subvolume"] = attributes.backlink(default=attr.Factory(list))
 
-    def mount(self):
-        return self._mount
+    def mounts(self) -> List["Mount"]:
+        """All mounts of this filesystem. A filesystem with subvolumes may
+        be mounted several times (e.g. subvol=@ at / and subvol=@home at
+        /home), so there is deliberately no single-mount accessor."""
+        return list(self._mounts)
+
+    def is_mounted(self) -> bool:
+        return bool(self._mounts)
 
     def _available(self):
         # False if mounted or if fs does not require a mount, True otherwise.
-        if self._mount is None:
+        if not self._mounts:
             if self.preserve:
                 return True
             else:
@@ -1401,7 +1407,7 @@ class Filesystem:
 @fsobj("mount")
 class Mount:
     path: str
-    device: Filesystem = attributes.ref(backlink="_mount", default=None)
+    device: Filesystem = attributes.ref(backlink="_mounts", default=None)
     options: Optional[str] = None
     spec: Optional[str] = None
     # Used for mounts that are not backed by a formatted device (e.g. tmpfs).
@@ -2525,14 +2531,16 @@ class StorageModel:
         return fs
 
     def remove_filesystem(self, fs):
-        if fs._mount:
+        if fs.is_mounted():
             raise Exception("can only remove unmounted filesystem")
         self._remove(fs)
 
     def add_mount(self, fs: Filesystem, path: str, options: Optional[str] = None):
         # multiple mounts are legitimate for a fs with subvolumes
-        if fs._mount is not None and not fs._subvolumes:
+        if fs.is_mounted() and not fs._subvolumes:
             raise Exception(f"{fs} is already mounted")
+        if any(m.path == path for m in fs.mounts()):
+            raise Exception(f"{fs} is already mounted at {path}")
         if fs.volume.on_remote_storage():
             if options is None:
                 options = "defaults"
@@ -2562,9 +2570,8 @@ class StorageModel:
             return self._one(type="disk", grub_device=True) is None
         elif self.firmware_type == FirmwareType.UEFI:
             for esp in self._all(type="partition", grub_device=True):
-                if esp.fs() and esp.fs().mount():
-                    if esp.fs().mount().path == "/boot/efi":
-                        return False
+                if esp.fs() and "/boot/efi" in esp.mount_paths:
+                    return False
             return True
         elif self.firmware_type == FirmwareType.PREP:
             return self._one(type="partition", grub_device=True) is None
@@ -2665,7 +2672,7 @@ class StorageModel:
             if not can_use_swapfile("/", mount.fstype):
                 return False
         for swap in self._all(type="format", fstype="swap"):
-            if swap.mount():
+            if swap.is_mounted():
                 return False
         return True
 

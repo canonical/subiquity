@@ -161,7 +161,7 @@ class TestStorageManipulator(unittest.TestCase):
         mount = manipulator.model._one(type="mount")
         self.assertEqual("/", mount.path)
         self.assertEqual("subvol=@", mount.options)
-        self.assertIs(mount, fs.mount())
+        self.assertEqual([mount], fs.mounts())
 
     def test_delete_mounted_subvolumes(self):
         manipulator, disk = make_manipulator_and_disk()
@@ -181,6 +181,33 @@ class TestStorageManipulator(unittest.TestCase):
         self.assertNotIn(home_sv, manipulator.model._actions, "home subvolume")
         self.assertNotIn(root_mount, manipulator.model._actions, "root mount")
         self.assertNotIn(home_mount, manipulator.model._actions, "home mount")
+
+    def _btrfs_with_subvolumes(self):
+        manipulator, disk = make_manipulator_and_disk()
+        p = make_partition(manipulator.model, disk, size=disk.size // 2)
+        fs = make_filesystem(manipulator.model, partition=p, fstype="btrfs")
+        # same order as guided_btrfs: @home before @
+        manipulator.create_mounted_subvolume(
+            fs, "@home", FileSystemSpec(mount="/home", options="subvol=@home")
+        )
+        manipulator.create_mounted_subvolume(
+            fs, "@", FileSystemSpec(mount="/", options="subvol=@")
+        )
+        return manipulator, disk, p, fs
+
+    def test_subvolume_mounts_all_tracked(self):
+        _, _, p, fs = self._btrfs_with_subvolumes()
+        self.assertEqual({"/", "/home"}, {m.path for m in fs.mounts()})
+        self.assertEqual(["/", "/home"], p.mount_paths)
+
+    @parameterized.expand((("/",), ("/home",)))
+    def test_unmount_one_subvolume_keeps_fs_mounted(self, path):
+        manipulator, _, p, fs = self._btrfs_with_subvolumes()
+        manipulator.delete_mount(manipulator.model._one(type="mount", path=path))
+        self.assertTrue(fs.is_mounted())
+        self.assertFalse(fs._available())
+        self.assertEqual(1, len(fs.mounts()))
+        self.assertNotIn(path, p.mount_paths)
 
     def test_can_only_add_boot_once(self):
         # This is really testing model code but it's much easier to test with a
@@ -203,7 +230,7 @@ class TestStorageManipulator(unittest.TestCase):
 
     def assertNotMounted(self, device):
         if device.fs():
-            self.assertIs(device.fs().mount(), None)
+            self.assertEqual(device.fs().mounts(), [])
 
     def add_existing_boot_partition(self, manipulator, disk):
         if manipulator.model.firmware_type == FirmwareType.BIOS:

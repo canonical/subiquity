@@ -114,8 +114,7 @@ class StorageManipulator:
             return
         for sv in list(fs._subvolumes):
             self.model.remove_subvolume(sv)
-        # fs.mount() only knows about one of possibly several mounts
-        for mount in [m for m in self.model._all(type="mount") if m.device is fs]:
+        for mount in fs.mounts():
             self.delete_mount(mount)
         self.model.remove_filesystem(fs)
 
@@ -476,8 +475,9 @@ class StorageManipulator:
                     p.wipe = None
                 elif self.model.firmware_type == FirmwareType.UEFI:
                     if p.fs():
-                        if p.fs().mount():
-                            self.delete_mount(p.fs().mount())
+                        if p.fs().is_mounted():
+                            for mount in p.fs().mounts():
+                                self.delete_mount(mount)
                             remount = True
                         if not p.fs().preserve and p.original_fstype():
                             self.delete_filesystem(p.fs())
@@ -489,7 +489,7 @@ class StorageManipulator:
             tot_size = 0
             for p in partitions:
                 tot_size += p.size
-                if p.fs() and p.fs().mount():
+                if p.fs() and p.fs().is_mounted():
                     remount = True
                 self.delete_partition(p)
             if full:

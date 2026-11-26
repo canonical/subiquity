@@ -14,6 +14,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import functools
+import typing
 
 from subiquity.common.storage import boot, gaps
 from subiquity.common.types import storage as types
@@ -71,7 +72,7 @@ def _annotations_partition(partition):
                 # boot loader partition
                 r.append(_("unconfigured"))
     elif boot.is_esp(partition):
-        if partition.fs() and partition.fs().mount():
+        if partition.fs() and partition.fs().is_mounted():
             r.append(_("primary ESP"))
         elif partition.grub_device:
             r.append(_("backup ESP"))
@@ -236,17 +237,17 @@ def _usage_labels_generic(device, *, exclude_final_unused=False):
             format_desc = _("to be formatted as {fstype}")
         r = [format_desc.format(fstype=fs.fstype)]
         if device._m.is_mounted_filesystem(fs.fstype):
-            m = fs.mount()
-            if m:
+            paths = device.mount_paths
+            if paths:
                 # A filesytem
-                r.append(_("mounted at {path}").format(path=m.path))
+                r.append(_("mounted at {paths}").format(paths=", ".join(paths)))
             elif device._is_in_use:
                 r.append(_("in use"))
             elif not boot.is_esp(device):
                 # A filesytem
                 r.append(_("not mounted"))
         elif fs.preserve:
-            if fs.mount() is None:
+            if not fs.is_mounted():
                 # A filesytem that cannot be mounted (i.e. swap)
                 # is used or unused
                 r.append(_("unused"))
@@ -339,6 +340,19 @@ def _for_client_disk(disk, *, min_size=0):
     )
 
 
+def _api_mount(device) -> typing.Optional[str]:
+    """The single mount path exposed by the (single-valued) client API.
+
+    A filesystem with subvolumes can have several mounts; the API cannot
+    express that yet, so report "/" if present, else the first path in
+    sorted order, rather than whichever mount happened to be added last.
+    """
+    paths = device.mount_paths
+    if not paths:
+        return None
+    return "/" if "/" in paths else paths[0]
+
+
 def _resolve_constructed_object(partition: Partition) -> tuple[str, str, bool]:
     """provide answers for labels for VERY simple cases of constructed devices.
     This is not really the correct way to represent arbitrarily complex trees
@@ -358,13 +372,13 @@ def _resolve_constructed_object(partition: Partition) -> tuple[str, str, bool]:
             maybe_dmc = partition.constructed_device(skip_dm_crypt=False)
             if isinstance(maybe_dmc, DM_Crypt):
                 encrypted = True
-            return lvs[0].mount, lvs[0].format, encrypted
+            return _api_mount(lvs[0]), lvs[0].format, encrypted
 
     cd = partition.constructed_device(skip_dm_crypt=False)
     if isinstance(cd, DM_Crypt):
-        return cd.mount, cd.format, True
+        return _api_mount(cd), cd.format, True
 
-    return partition.mount, partition.format, False
+    return _api_mount(partition), partition.format, False
 
 
 @for_client.register(Partition)
@@ -384,7 +398,7 @@ def _for_client_partition(partition, *, min_size=0):
         path=partition._path(),
         name=partition.partition_name,
         estimated_min_size=partition.estimated_min_size,
-        mount=partition.mount,
+        mount=_api_mount(partition),
         format=partition.format,
         is_in_use=partition._is_in_use,
         effective_mount=e_mount,

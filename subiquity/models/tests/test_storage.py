@@ -2135,6 +2135,29 @@ class TestMountFstype(SubiTestCase):
         self.assertEqual("tmpfs", asdict(mount, for_api=False)["fstype"])
 
 
+class TestMultipleMounts(SubiTestCase):
+    def test_mounts_multiple(self):
+        m = make_model()
+        fs = make_filesystem(m, make_partition(m, make_disk(m)), fstype="btrfs")
+        m.add_subvolume(fs, "@")
+        m.add_subvolume(fs, "@home")
+        root = m.add_mount(fs, "/", options="subvol=@")
+        home = m.add_mount(fs, "/home", options="subvol=@home")
+        self.assertEqual([root, home], fs.mounts())
+        m.remove_mount(home)
+        self.assertEqual([root], fs.mounts())
+        with self.assertRaisesRegex(Exception, "unmounted"):
+            m.remove_filesystem(fs)
+
+    def test_add_mount_rejects_duplicate_path(self):
+        m = make_model()
+        fs = make_filesystem(m, make_partition(m, make_disk(m)), fstype="btrfs")
+        m.add_subvolume(fs, "@")
+        m.add_mount(fs, "/", options="subvol=@")
+        with self.assertRaisesRegex(Exception, "already mounted at /"):
+            m.add_mount(fs, "/", options="subvol=@")
+
+
 class TestMountForPath(SubiTestCase):
     def test_exact_match_parent_ok(self):
         m, p = make_model_and_partition()

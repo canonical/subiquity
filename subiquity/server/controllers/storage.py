@@ -1826,7 +1826,7 @@ class StorageController(SubiquityController, StorageManipulator):
         # Handle mounts
         if data.partition.mount is None:
             # Preserve the existing mount.
-            spec["mount"] = partition.mount
+            spec["mount"] = next(iter(partition.mount_paths), None)
         elif data.partition.mount == "":
             # Make this partition unmounted
             spec["mount"] = None
