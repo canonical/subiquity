@@ -209,6 +209,48 @@ class TestStorageManipulator(unittest.TestCase):
         self.assertEqual(1, len(fs.mounts()))
         self.assertNotIn(path, p.mount_paths)
 
+    def test_resize_keeps_subvolume_layout(self):
+        manipulator, disk, p, fs = self._btrfs_with_subvolumes()
+        before = {(m.path, m.options) for m in fs.mounts()}
+        new_size = p.size + (1 << 30)
+        manipulator.partition_disk_handler(disk, {"size": new_size}, partition=p)
+        self.assertEqual(new_size, p.size)
+        self.assertIs(fs, p.fs())
+        self.assertEqual(before, {(m.path, m.options) for m in fs.mounts()})
+        self.assertEqual(["@", "@home"], sorted(sv.name for sv in fs._subvolumes))
+
+    @parameterized.expand(
+        (
+            ({"fstype": "ext4"}, "format"),
+            ({"mount": "/srv"}, "mounts"),
+            ({"mount": None}, "mounts"),
+            ({"wipe": "zero"}, "wipe"),
+        )
+    )
+    def test_edit_subvolume_fs_rejects_rebuild(self, spec, what):
+        manipulator, disk, p, fs = self._btrfs_with_subvolumes()
+        trailing = make_partition(manipulator.model, disk, size=disk.size // 4)
+        size, offset = p.size, trailing.offset
+        # a resize request alongside the forbidden change must not be applied
+        spec = {**spec, "size": p.size + (1 << 30)}
+        with self.assertRaisesRegex(Exception, what):
+            manipulator.partition_disk_handler(disk, spec, partition=p)
+        self.assertEqual(size, p.size)
+        self.assertFalse(p.resize)
+        self.assertEqual(offset, trailing.offset)
+        self.assertEqual(2, len(fs._subvolumes))
+        self.assertEqual(2, len(fs.mounts()))
+
+    def test_edit_subvolume_fs_accepts_unchanged_mount(self):
+        manipulator, disk, p, fs = self._btrfs_with_subvolumes()
+        new_size = p.size + (1 << 30)
+        manipulator.partition_disk_handler(
+            disk, {"size": new_size, "mount": "/"}, partition=p
+        )
+        self.assertEqual(new_size, p.size)
+        self.assertEqual(["/", "/home"], p.mount_paths)
+        self.assertEqual(2, len(fs._subvolumes))
+
     def test_can_only_add_boot_once(self):
         # This is really testing model code but it's much easier to test with a
         # manipulator around.
@@ -918,3 +960,48 @@ class TestLogicalVolumeResize(unittest.TestCase):
                 partition=lv,
                 gap=None,
             )
+
+    def _make_vg_with_btrfs_lv(self):
+        disk = make_disk(self.manipulator.model)
+        vg = make_vg(self.manipulator.model, [disk])
+        half = gaps.align_down(gaps.largest_gap_size(vg) // 2, gaps.LVM_CHUNK_SIZE)
+        lv = make_lv(self.manipulator.model, vg=vg, size=half)
+        fs = make_filesystem(self.manipulator.model, partition=lv, fstype="btrfs")
+        for name, path in (("@home", "/home"), ("@", "/")):
+            self.manipulator.create_mounted_subvolume(
+                fs, name, FileSystemSpec(mount=path, options=f"subvol={name}")
+            )
+        return vg, lv, fs
+
+    def test_resize_lv_keeps_subvolume_layout(self):
+        vg, lv, fs = self._make_vg_with_btrfs_lv()
+        before = {(m.path, m.options) for m in fs.mounts()}
+        new_size = lv.size + gaps.LVM_CHUNK_SIZE
+        self.manipulator.logical_volume_handler(
+            vg, {"size": new_size, "name": "renamed"}, partition=lv, gap=None
+        )
+        self.assertEqual(new_size, lv.size)
+        self.assertEqual("renamed", lv.name)
+        self.assertIs(fs, lv.fs())
+        self.assertEqual(before, {(m.path, m.options) for m in fs.mounts()})
+        self.assertEqual(["@", "@home"], sorted(sv.name for sv in fs._subvolumes))
+
+    @parameterized.expand(
+        (
+            ({"fstype": "ext4"}, "format"),
+            ({"mount": "/srv"}, "mounts"),
+            ({"mount": None}, "mounts"),
+            ({"wipe": "zero"}, "wipe"),
+        )
+    )
+    def test_edit_lv_with_subvolumes_rejects_rebuild(self, spec, what):
+        vg, lv, fs = self._make_vg_with_btrfs_lv()
+        name, size = lv.name, lv.size
+        # a rename and resize alongside the forbidden change must not apply
+        spec = {**spec, "name": "renamed", "size": lv.size + gaps.LVM_CHUNK_SIZE}
+        with self.assertRaisesRegex(Exception, what):
+            self.manipulator.logical_volume_handler(vg, spec, partition=lv, gap=None)
+        self.assertEqual(name, lv.name)
+        self.assertEqual(size, lv.size)
+        self.assertEqual(2, len(fs._subvolumes))
+        self.assertEqual(2, len(fs.mounts()))

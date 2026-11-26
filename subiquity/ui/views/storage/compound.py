@@ -109,8 +109,8 @@ class MultiDeviceChooser(WidgetWrap, WantsToKnowFormField):
             fs = device.fs()
             text = prefix + _("formatted as {fstype}").format(fstype=fs.fstype)
             if fs.is_mounted():
-                text += _(", mounted at {paths}").format(
-                    paths=", ".join(device.mount_paths)
+                text += _(", mounted at {path}").format(
+                    path=", ".join(device.mount_paths)
                 )
             else:
                 text += _(", not mounted")

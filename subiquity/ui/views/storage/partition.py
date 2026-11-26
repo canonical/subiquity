@@ -376,6 +376,10 @@ class PartitionStretchy(Stretchy):
             if partition.preserve:
                 self.form.name.enabled = False
                 self.form.size.enabled = False
+            if partition.fs() is not None and partition.fs()._subvolumes:
+                # only resizing is supported, see _edit_keeps_subvolume_layout
+                self.form.mount.enabled = False
+                self.form.fstype.enabled = False
 
         connect_signal(self.form, "submit", self.done)
         connect_signal(self.form, "cancel", self.cancel)
@@ -463,7 +467,7 @@ class PartitionStretchy(Stretchy):
         if self.partition is not None and boot.is_esp(self.partition):
             if self.partition.original_fstype() is None:
                 spec["fstype"] = self.partition.fs().fstype
-            spec["mount"] = next(iter(self.partition.mount_paths), None)
+            spec["mount"] = self.partition.primary_mount_path
         if isinstance(self.disk, LVM_VolGroup):
             handler = self.controller.logical_volume_handler
         else:

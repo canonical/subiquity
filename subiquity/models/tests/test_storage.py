@@ -2157,6 +2157,29 @@ class TestMultipleMounts(SubiTestCase):
         with self.assertRaisesRegex(Exception, "already mounted at /"):
             m.add_mount(fs, "/", options="subvol=@")
 
+    def test_subvolume_mounts_cannot_be_deleted(self):
+        m = make_model()
+        fs = make_filesystem(m, make_partition(m, make_disk(m)), fstype="btrfs")
+        m.add_subvolume(fs, "@")
+        m.add_subvolume(fs, "@home")
+        root = m.add_mount(fs, "/", options="subvol=@")
+        home = m.add_mount(fs, "/home", options="subvol=@home")
+        self.assertFalse(root.can_delete())
+        self.assertFalse(home.can_delete())
+
+    def test_subvolume_mounts_cannot_be_deleted_off_partition(self):
+        m, lv = make_model_and_lv()
+        fs = make_filesystem(m, lv, fstype="btrfs")
+        m.add_subvolume(fs, "@")
+        root = m.add_mount(fs, "/", options="subvol=@")
+        self.assertFalse(root.can_delete())
+
+    def test_plain_mount_can_be_deleted(self):
+        m = make_model()
+        fs = make_filesystem(m, make_partition(m, make_disk(m)), fstype="btrfs")
+        root = m.add_mount(fs, "/")
+        self.assertTrue(root.can_delete())
+
 
 class TestMountForPath(SubiTestCase):
     def test_exact_match_parent_ok(self):

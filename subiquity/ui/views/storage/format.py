@@ -191,10 +191,7 @@ def initial_data_for_fs(fs):
         else:
             r["fstype"] = fs.fstype
         if fs._m.is_mounted_filesystem(fs.fstype):
-            # With subvolumes there are several mounts, which the single
-            # mount field cannot represent; callers disable the field.
-            paths = fs.volume.mount_paths
-            r["mount"] = paths[0] if len(paths) == 1 else None
+            r["mount"] = fs.volume.primary_mount_path
     return r
 
 

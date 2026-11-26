@@ -103,6 +103,35 @@ class PartitionViewTests(unittest.TestCase):
             stretchy.disk, expected_data, partition=stretchy.partition, gap=None
         )
 
+    def test_edit_partition_with_subvolumes(self):
+        form_data = {
+            "size": "256M",
+        }
+        model, disk = make_model_and_disk()
+        partition = model.add_partition(disk, size=512 * (2**20), offset=0)
+        fs = model.add_filesystem(partition, "btrfs")
+        for name, path in (("@", "/"), ("@home", "/home")):
+            model.add_subvolume(fs, name)
+            model.add_mount(fs, path, options=f"subvol={name}")
+        view, stretchy = make_partition_view(model, disk, partition=partition)
+
+        self.assertFalse(stretchy.form.fstype.enabled)
+        self.assertFalse(stretchy.form.mount.enabled)
+        self.assertTrue(stretchy.form.size.enabled)
+
+        view_helpers.enter_data(stretchy.form, form_data)
+        stretchy.form.size.widget.lost_focus()
+        view_helpers.click(stretchy.form.done_btn.base_widget)
+        # disabled fields are left out of form.as_data(), so only the size
+        # is sent: the handler keeps the subvolumes and their mounts.
+        expected_data = {
+            "size": dehumanize_size(form_data["size"]),
+            "use_swap": False,
+        }
+        view.controller.partition_disk_handler.assert_called_once_with(
+            stretchy.disk, expected_data, partition=stretchy.partition, gap=None
+        )
+
     def test_size_clamping(self):
         model, disk = make_model_and_disk()
         partition = model.add_partition(disk, size=512 * (2**20), offset=0)

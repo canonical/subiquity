@@ -49,8 +49,8 @@ class ConfirmDeleteStretchy(Stretchy):
             if paths:
                 lines.append(
                     Text(
-                        _("It is formatted as {fstype} and mounted at {paths}").format(
-                            fstype=fs.fstype, paths=", ".join(paths)
+                        _("It is formatted as {fstype} and mounted at {path}").format(
+                            fstype=fs.fstype, path=", ".join(paths)
                         )
                     )
                 )
@@ -127,8 +127,8 @@ class ConfirmReformatStretchy(Stretchy):
             paths = obj.mount_paths
             if paths:
                 lines.append(
-                    _("It is formatted as {fstype} and mounted at {paths}").format(
-                        fstype=fs.fstype, paths=", ".join(paths)
+                    _("It is formatted as {fstype} and mounted at {path}").format(
+                        fstype=fs.fstype, path=", ".join(paths)
                     )
                 )
             else:

@@ -338,12 +338,36 @@ class StorageManipulator:
             return False
         return True
 
+    def _edit_keeps_subvolume_layout(self, volume, spec) -> bool:
+        """A volume whose filesystem has subvolumes may only be resized or renamed.
+
+        volume is the partition or logical volume being edited.  Rebuilding
+        its filesystem from the single spec["mount"] would replace its
+        subvolumes and their mounts with one plain mount.  Changing the
+        format or wipe goes through delete/reformat instead.  Raises before
+        anything is modified if the edit asks for more than a resize or
+        rename.
+        """
+        fs = volume.fs()
+        if fs is None or not fs._subvolumes:
+            return False
+        if spec.get("fstype", fs.fstype) not in (fs.fstype, None):
+            raise Exception("cannot change format of a filesystem with subvolumes")
+        if spec.get("wipe", volume.wipe) != volume.wipe:
+            raise Exception("cannot change wipe of a filesystem with subvolumes")
+        # A present "mount" key is a request (None means unmount); only the
+        # value reported for this volume counts as unchanged.
+        if "mount" in spec and spec["mount"] != volume.primary_mount_path:
+            raise Exception("cannot change mounts of a filesystem with subvolumes")
+        return True
+
     def partition_disk_handler(
         self, disk, spec: PartitionSpec, *, partition=None, gap=None
     ):
         log.debug("partition_disk_handler: %s %s %s %s", disk, spec, partition, gap)
 
         if partition is not None:
+            keep_layout = self._edit_keeps_subvolume_layout(partition, spec)
             if "size" in spec and spec["size"] != partition.size:
                 trailing, gap_size = gaps.movable_trailing_partitions_and_gap_size(
                     partition
@@ -358,6 +382,10 @@ class StorageManipulator:
                 partition.resize = True
                 for part in trailing:
                     part.offset += size_change
+            if keep_layout:
+                # Only the size changed; keep the filesystem, its
+                # subvolumes and all of their mounts.
+                return
             self.delete_filesystem(partition.fs())
             self.create_filesystem(partition, spec)
             return
@@ -398,6 +426,7 @@ class StorageManipulator:
         log.debug("logical_volume_handler: %s %s %s", vg, lv, spec)
 
         if lv is not None:
+            keep_layout = self._edit_keeps_subvolume_layout(lv, spec)
             if "name" in spec:
                 lv.name = spec["name"]
             if "size" in spec:
@@ -406,6 +435,10 @@ class StorageManipulator:
                 if size_change > gaps.largest_gap_size(vg):
                     raise Exception("lv size too large")
                 lv.size = new_size
+            if keep_layout:
+                # Only the name or size changed; keep the filesystem, its
+                # subvolumes and all of their mounts.
+                return
             self.delete_filesystem(lv.fs())
             self.create_filesystem(lv, spec)
             return

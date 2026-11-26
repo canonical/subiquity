@@ -1823,10 +1823,32 @@ class StorageController(SubiquityController, StorageManipulator):
                 )
         spec: PartitionSpec = {}
 
+        fs = partition.fs()
+        if fs is not None and fs._subvolumes:
+            # A filesystem with subvolumes has several mounts, and the API
+            # reports one mount per partition, so only resizing is supported
+            # here. The mount reported by GET is accepted as unchanged.
+            if data.partition.mount not in (None, partition.primary_mount_path):
+                raise StorageInvalidUsageError(
+                    "cannot change the mount of a filesystem with subvolumes"
+                )
+            if data.partition.format not in (None, fs.fstype):
+                raise StorageInvalidUsageError(
+                    "cannot change the format of a filesystem with subvolumes"
+                )
+            if data.partition.wipe not in (None, partition.wipe):
+                raise StorageInvalidUsageError(
+                    "cannot change the wipe of a filesystem with subvolumes"
+                )
+            if data.partition.size is not None:
+                spec["size"] = data.partition.size
+            self.partition_disk_handler(disk, spec, partition=partition)
+            return await self.v2_GET()
+
         # Handle mounts
         if data.partition.mount is None:
             # Preserve the existing mount.
-            spec["mount"] = next(iter(partition.mount_paths), None)
+            spec["mount"] = partition.primary_mount_path
         elif data.partition.mount == "":
             # Make this partition unmounted
             spec["mount"] = None

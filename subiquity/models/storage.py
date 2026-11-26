@@ -641,6 +641,19 @@ class _Formattable(ABC):
         return sorted(m.path for m in self._fs.mounts())
 
     @property
+    def primary_mount_path(self) -> Optional[str]:
+        """The one mount path to show where only a single value fits.
+
+        A filesystem with subvolumes can have several mounts; report "/" if
+        it is one of them, else the first path in sorted order.  Use
+        mount_paths when every mount matters.
+        """
+        paths = self.mount_paths
+        if not paths:
+            return None
+        return "/" if "/" in paths else paths[0]
+
+    @property
     @abstractmethod
     def ok_for_raid(self):
         pass
@@ -1384,7 +1397,8 @@ class Filesystem:
     def mounts(self) -> List["Mount"]:
         """All mounts of this filesystem. A filesystem with subvolumes may
         be mounted several times (e.g. subvol=@ at / and subvol=@home at
-        /home), so there is deliberately no single-mount accessor."""
+        /home), so this returns them all; use primary_mount_path where one
+        path is needed."""
         return list(self._mounts)
 
     def is_mounted(self) -> bool:
@@ -1392,7 +1406,7 @@ class Filesystem:
 
     def _available(self):
         # False if mounted or if fs does not require a mount, True otherwise.
-        if not self._mounts:
+        if not self.is_mounted():
             if self.preserve:
                 return True
             else:
@@ -1432,13 +1446,18 @@ class Mount:
     def can_delete(self):
         from subiquity.common.storage import boot
 
-        # Can't delete mount of /boot/efi or swap, anything else is fine.
+        # Keep the mounts of /boot/efi, swap and filesystems with
+        # subvolumes; anything else can be removed.
         if not self.path:
             # swap mount
             return False
         if self.device is None:
             # device-less mounts (like tmpfs) are never /boot/efi
             return True
+        if self.device._subvolumes:
+            # Subvolume mounts come from the guided layout and are kept,
+            # so the layout stays complete.
+            return False
         if not isinstance(self.device.volume, Partition):
             # Can't be /boot/efi if volume is not a partition
             return True

@@ -14,7 +14,6 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import functools
-import typing
 
 from subiquity.common.storage import boot, gaps
 from subiquity.common.types import storage as types
@@ -240,7 +239,7 @@ def _usage_labels_generic(device, *, exclude_final_unused=False):
             paths = device.mount_paths
             if paths:
                 # A filesytem
-                r.append(_("mounted at {paths}").format(paths=", ".join(paths)))
+                r.append(_("mounted at {path}").format(path=", ".join(paths)))
             elif device._is_in_use:
                 r.append(_("in use"))
             elif not boot.is_esp(device):
@@ -340,19 +339,6 @@ def _for_client_disk(disk, *, min_size=0):
     )
 
 
-def _api_mount(device) -> typing.Optional[str]:
-    """The single mount path exposed by the (single-valued) client API.
-
-    A filesystem with subvolumes can have several mounts; the API cannot
-    express that yet, so report "/" if present, else the first path in
-    sorted order, rather than whichever mount happened to be added last.
-    """
-    paths = device.mount_paths
-    if not paths:
-        return None
-    return "/" if "/" in paths else paths[0]
-
-
 def _resolve_constructed_object(partition: Partition) -> tuple[str, str, bool]:
     """provide answers for labels for VERY simple cases of constructed devices.
     This is not really the correct way to represent arbitrarily complex trees
@@ -372,13 +358,13 @@ def _resolve_constructed_object(partition: Partition) -> tuple[str, str, bool]:
             maybe_dmc = partition.constructed_device(skip_dm_crypt=False)
             if isinstance(maybe_dmc, DM_Crypt):
                 encrypted = True
-            return _api_mount(lvs[0]), lvs[0].format, encrypted
+            return lvs[0].primary_mount_path, lvs[0].format, encrypted
 
     cd = partition.constructed_device(skip_dm_crypt=False)
     if isinstance(cd, DM_Crypt):
-        return _api_mount(cd), cd.format, True
+        return cd.primary_mount_path, cd.format, True
 
-    return _api_mount(partition), partition.format, False
+    return partition.primary_mount_path, partition.format, False
 
 
 @for_client.register(Partition)
@@ -398,7 +384,7 @@ def _for_client_partition(partition, *, min_size=0):
         path=partition._path(),
         name=partition.partition_name,
         estimated_min_size=partition.estimated_min_size,
-        mount=_api_mount(partition),
+        mount=partition.primary_mount_path,
         format=partition.format,
         is_in_use=partition._is_in_use,
         effective_mount=e_mount,

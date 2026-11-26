@@ -1156,6 +1156,64 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
         handler.assert_called_once()
         self.assertEqual("/test", handler.mock_calls[0].args[1]["mount"])
 
+    def _btrfs_subvolume_partition(self):
+        self.ctrler.model, d = make_model_and_disk()
+        p = make_partition(self.ctrler.model, d, size=d.size // 2)
+        fs = self.ctrler.model.add_filesystem(p, "btrfs")
+        for name, path in (("@home", "/home"), ("@", "/")):
+            self.ctrler.model.add_subvolume(fs, name)
+            self.ctrler.model.add_mount(fs, path, options=f"subvol={name}")
+        return d, p, fs
+
+    async def test_v2_edit_partition_POST_subvolumes_resize(self):
+        self.ctrler.app.opts.storage_version = 2
+        d, p, fs = self._btrfs_subvolume_partition()
+        new_size = p.size + (1 << 30)
+        data = ModifyPartitionV2(
+            disk_id=d.id, partition=Partition(number=p.number, size=new_size)
+        )
+        with mock.patch.object(self.ctrler, "v2_GET"):
+            await self.ctrler.v2_edit_partition_POST(data)
+        self.assertEqual(new_size, p.size)
+        self.assertIs(fs, p.fs())
+        self.assertEqual(["/", "/home"], p.mount_paths)
+        self.assertEqual(2, len(fs._subvolumes))
+
+    async def test_v2_edit_partition_POST_subvolumes_echo_get(self):
+        # GET -> change only the size -> POST must work: the mount reported
+        # by GET is echoed back unchanged.
+        self.ctrler.app.opts.storage_version = 2
+        d, p, fs = self._btrfs_subvolume_partition()
+        reported = labels.for_client(p)
+        self.assertEqual("/", reported.mount)
+        new_size = p.size + (1 << 30)
+        data = ModifyPartitionV2(
+            disk_id=d.id,
+            partition=attrs.evolve(reported, size=new_size),
+        )
+        with mock.patch.object(self.ctrler, "v2_GET"):
+            await self.ctrler.v2_edit_partition_POST(data)
+        self.assertEqual(new_size, p.size)
+        self.assertEqual(["/", "/home"], p.mount_paths)
+        self.assertEqual(2, len(fs._subvolumes))
+
+    @parameterized.expand(
+        (
+            (dict(mount="/srv"), "mount"),
+            (dict(mount="/home"), "mount"),
+            (dict(mount=""), "mount"),
+            (dict(format="ext4", wipe="superblock"), "format"),
+        )
+    )
+    async def test_v2_edit_partition_POST_subvolumes_reject(self, kw, what):
+        d, p, fs = self._btrfs_subvolume_partition()
+        data = ModifyPartitionV2(
+            disk_id=d.id, partition=Partition(number=p.number, **kw)
+        )
+        with self.assertRaisesRegex(StorageInvalidUsageError, what):
+            await self.ctrler.v2_edit_partition_POST(data)
+        self.assertEqual(["/", "/home"], p.mount_paths)
+
     async def test_v2_edit_partition_POST_remove_mountpoint(self):
         self.ctrler.locked_probe_data = False
         self.ctrler.model, d = make_model_and_disk()
@@ -1963,13 +2021,6 @@ class TestRunAutoinstallGuided(IsolatedAsyncioTestCase):
             )
 
 
-def single_mount(device):
-    """Path of the only mount of device (or None); fails if there are several."""
-    paths = device.mount_paths
-    assert len(paths) <= 1, f"{device} has several mounts: {paths}"
-    return paths[0] if paths else None
-
-
 class TestGuided(IsolatedAsyncioTestCase):
     boot_expectations = [
         (FirmwareType.UEFI, "gpt", "/boot/efi"),
@@ -2010,8 +2061,8 @@ class TestGuided(IsolatedAsyncioTestCase):
             GuidedChoiceV2(target=target, capability=GuidedCapability.DIRECT)
         )
         [d1p1, d1p2] = self.d1.partitions()
-        self.assertEqual(p1mnt, single_mount(d1p1))
-        self.assertEqual("/", single_mount(d1p2))
+        self.assertEqual(p1mnt, d1p1.primary_mount_path)
+        self.assertEqual("/", d1p2.primary_mount_path)
         self.assertFalse(d1p1.preserve)
         self.assertFalse(d1p2.preserve)
         self.assertIsNone(gaps.largest_gap(self.d1))
@@ -2027,10 +2078,10 @@ class TestGuided(IsolatedAsyncioTestCase):
             )
         )
         [d1p1, d1p2, d1p3] = self.d1.partitions()
-        self.assertEqual("/boot/efi", single_mount(d1p1))
-        self.assertEqual(None, single_mount(d1p2))
+        self.assertEqual("/boot/efi", d1p1.primary_mount_path)
+        self.assertEqual(None, d1p2.primary_mount_path)
         self.assertEqual(DRY_RUN_RESET_SIZE, d1p2.size)
-        self.assertEqual("/", single_mount(d1p3))
+        self.assertEqual("/", d1p3.primary_mount_path)
 
     async def test_fixed_reset_partition(self):
         await self._guided_setup(FirmwareType.UEFI, "gpt")
@@ -2047,10 +2098,10 @@ class TestGuided(IsolatedAsyncioTestCase):
             )
         )
         [d1p1, d1p2, d1p3] = self.d1.partitions()
-        self.assertEqual("/boot/efi", single_mount(d1p1))
-        self.assertIsNone(single_mount(d1p2))
+        self.assertEqual("/boot/efi", d1p1.primary_mount_path)
+        self.assertIsNone(d1p2.primary_mount_path)
         self.assertEqual(fixed_reset_size, d1p2.size)
-        self.assertEqual("/", single_mount(d1p3))
+        self.assertEqual("/", d1p3.primary_mount_path)
 
     async def test_guided_reset_partition_only(self):
         await self._guided_setup(FirmwareType.UEFI, "gpt")
@@ -2064,8 +2115,8 @@ class TestGuided(IsolatedAsyncioTestCase):
             reset_partition_only=True,
         )
         [d1p1, d1p2] = self.d1.partitions()
-        self.assertEqual(None, single_mount(d1p1))
-        self.assertEqual(None, single_mount(d1p2))
+        self.assertEqual(None, d1p1.primary_mount_path)
+        self.assertEqual(None, d1p2.primary_mount_path)
         self.assertEqual(DRY_RUN_RESET_SIZE, d1p2.size)
 
     @parameterized.expand(
@@ -2098,7 +2149,7 @@ class TestGuided(IsolatedAsyncioTestCase):
             GuidedChoiceV2(target=target, capability=GuidedCapability.DIRECT)
         )
         [d1p1] = self.d1.partitions()
-        self.assertEqual("/", single_mount(d1p1))
+        self.assertEqual("/", d1p1.primary_mount_path)
         self.assertFalse(d1p1.preserve)
         self.assertIsNone(gaps.largest_gap(self.d1))
 
@@ -2112,9 +2163,9 @@ class TestGuided(IsolatedAsyncioTestCase):
             GuidedChoiceV2(target=target, capability=GuidedCapability.LVM)
         )
         [d1p1, d1p2, d1p3] = self.d1.partitions()
-        self.assertEqual(p1mnt, single_mount(d1p1))
-        self.assertEqual("/boot", single_mount(d1p2))
-        self.assertEqual(None, single_mount(d1p3))
+        self.assertEqual(p1mnt, d1p1.primary_mount_path)
+        self.assertEqual("/boot", d1p2.primary_mount_path)
+        self.assertEqual(None, d1p3.primary_mount_path)
         self.assertFalse(d1p1.preserve)
         self.assertFalse(d1p2.preserve)
         self.assertFalse(d1p3.preserve)
@@ -2132,11 +2183,11 @@ class TestGuided(IsolatedAsyncioTestCase):
             GuidedChoiceV2(target=target, capability=GuidedCapability.LVM)
         )
         [d1p1, d1p2] = self.d1.partitions()
-        self.assertEqual("/boot", single_mount(d1p1))
+        self.assertEqual("/boot", d1p1.primary_mount_path)
         [vg] = self.model._all(type="lvm_volgroup")
         [part] = list(vg.devices)
         self.assertEqual(d1p2, part)
-        self.assertEqual(None, single_mount(d1p2))
+        self.assertEqual(None, d1p2.primary_mount_path)
         self.assertFalse(d1p1.preserve)
         self.assertFalse(d1p2.preserve)
         self.assertIsNone(gaps.largest_gap(self.d1))
@@ -2151,8 +2202,8 @@ class TestGuided(IsolatedAsyncioTestCase):
             GuidedChoiceV2(target=target, capability=GuidedCapability.BTRFS)
         )
         [d1p1, d1p2, d1p3] = self.d1.partitions()
-        self.assertEqual(p1mnt, single_mount(d1p1))
-        self.assertEqual("/boot", single_mount(d1p2))
+        self.assertEqual(p1mnt, d1p1.primary_mount_path)
+        self.assertEqual("/boot", d1p2.primary_mount_path)
         self.assertEqual("ext4", d1p2.fs().fstype)
         self.assertEqual(["/", "/home"], d1p3.mount_paths)
         self.assertFalse(d1p1.preserve)
@@ -2220,8 +2271,8 @@ class TestGuided(IsolatedAsyncioTestCase):
         await self._guided_setup(FirmwareType.UEFI, "gpt")
         await self.controller.run_autoinstall_guided({"name": "btrfs"})
         [d1p1, d1p2, d1p3] = self.d1.partitions()
-        self.assertEqual("/boot/efi", single_mount(d1p1))
-        self.assertEqual("/boot", single_mount(d1p2))
+        self.assertEqual("/boot/efi", d1p1.primary_mount_path)
+        self.assertEqual("/boot", d1p2.primary_mount_path)
         self.assertEqual(["/", "/home"], d1p3.mount_paths)
         self.assertEqual("btrfs", d1p3.fs().fstype)
         [sv_root, sv_home] = sorted(
@@ -2322,8 +2373,8 @@ class TestGuided(IsolatedAsyncioTestCase):
                 )
             )
         [firmware, boot, swap, root] = self.d1.partitions()
-        self.assertEqual(p1mnt, single_mount(firmware))
-        self.assertIsNone(single_mount(root))
+        self.assertEqual(p1mnt, firmware.primary_mount_path)
+        self.assertIsNone(root.primary_mount_path)
         self.assertFalse(firmware.preserve)
         self.assertFalse(boot.preserve)
         self.assertFalse(swap.preserve)
@@ -2335,12 +2386,12 @@ class TestGuided(IsolatedAsyncioTestCase):
         self.assertIsNone(rpool.encryption_style)
         self.assertIsNone(rpool.keyfile)
         if needs_ext4_boot:
-            self.assertIsNotNone(single_mount(boot))
+            self.assertIsNotNone(boot.primary_mount_path)
             self.assertEqual([], self.model._all(type="zpool", pool="bpool"))
             boot_mount = self.model._mount_for_path("/boot")
             self.assertEqual("ext4", boot_mount.fstype)
         else:
-            self.assertIsNone(single_mount(boot))
+            self.assertIsNone(boot.primary_mount_path)
             [bpool] = self.model._all(type="zpool", pool="bpool")
             self.assertIsNone(bpool.path)
             self.assertEqual([boot], bpool.vdevs)
@@ -2387,8 +2438,8 @@ class TestGuided(IsolatedAsyncioTestCase):
                 )
             )
         [firmware, boot, swap, root] = self.d1.partitions()
-        self.assertEqual(p1mnt, single_mount(firmware))
-        self.assertIsNone(single_mount(root))
+        self.assertEqual(p1mnt, firmware.primary_mount_path)
+        self.assertIsNone(root.primary_mount_path)
         self.assertFalse(firmware.preserve)
         self.assertFalse(boot.preserve)
         self.assertFalse(swap.preserve)
@@ -2408,12 +2459,12 @@ class TestGuided(IsolatedAsyncioTestCase):
             # clean that up
             Path(rpool.keyfile).unlink()
         if needs_ext4_boot:
-            self.assertIsNotNone(single_mount(boot))
+            self.assertIsNotNone(boot.primary_mount_path)
             self.assertEqual([], self.model._all(type="zpool", pool="bpool"))
             boot_mount = self.model._mount_for_path("/boot")
             self.assertEqual("ext4", boot_mount.fstype)
         else:
-            self.assertIsNone(single_mount(boot))
+            self.assertIsNone(boot.primary_mount_path)
             [bpool] = self.model._all(type="zpool", pool="bpool")
             self.assertIsNone(bpool.path)
             self.assertEqual([boot], bpool.vdevs)
@@ -2431,8 +2482,8 @@ class TestGuided(IsolatedAsyncioTestCase):
             GuidedChoiceV2(target=target, capability=GuidedCapability.ZFS)
         )
         [boot, swap, root] = self.d1.partitions()
-        self.assertIsNone(single_mount(boot))
-        self.assertIsNone(single_mount(root))
+        self.assertIsNone(boot.primary_mount_path)
+        self.assertIsNone(root.primary_mount_path)
         self.assertFalse(boot.preserve)
         self.assertFalse(swap.preserve)
         self.assertFalse(root.preserve)
@@ -2516,7 +2567,7 @@ class TestGuided(IsolatedAsyncioTestCase):
         parts_after = gaps.parts_and_gaps(self.d1)[:-1]
         self.assertEqual(parts_before, parts_after)
         p = gaps.parts_and_gaps(self.d1)[-1]
-        self.assertEqual("/", single_mount(p))
+        self.assertEqual("/", p.primary_mount_path)
         self.assertEqual(flag, p.flag)
 
     @parameterized.expand(
@@ -2539,9 +2590,9 @@ class TestGuided(IsolatedAsyncioTestCase):
         parts_after = gaps.parts_and_gaps(self.d1)[:-2]
         self.assertEqual(parts_before, parts_after)
         p_boot, p_data = gaps.parts_and_gaps(self.d1)[-2:]
-        self.assertEqual("/boot", single_mount(p_boot))
+        self.assertEqual("/boot", p_boot.primary_mount_path)
         self.assertEqual(flag, p_boot.flag)
-        self.assertEqual(None, single_mount(p_data))
+        self.assertEqual(None, p_data.primary_mount_path)
         self.assertEqual(flag, p_data.flag)
 
 
