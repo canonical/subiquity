@@ -17,7 +17,6 @@ import logging
 import pathlib
 from typing import Optional
 
-import attr
 from urwid import Divider, Padding, Text, connect_signal
 
 from subiquity.common.types.storage import (
@@ -199,45 +198,9 @@ def summarize_device(disk):
     return rows
 
 
-@attr.s(auto_attribs=True)
-class TPMChoice:
-    enabled: bool
-    default: bool
-    help: str
-
-
 tpm_help_texts = {
-    "AVAILABLE_CAN_BE_DESELECTED": _(
-        "The entire disk will be encrypted and protected by the "
-        "TPM. If this option is deselected, the disk will be "
-        "unencrypted and without any protection."
-    ),
-    "AVAILABLE_CANNOT_BE_DESELECTED": _(
-        "The entire disk will be encrypted and protected by the TPM."
-    ),
-    "UNAVAILABLE":
-    # for translators: 'reason' is the reason FDE is unavailable.
-    _(
-        "TPM backed full-disk encryption is not available "
-        'on this device (the reason given was "{reason}").'
-    ),
-}
-
-choices = {
-    GuidedCapability.CORE_BOOT_ENCRYPTED: TPMChoice(
-        enabled=False,
-        default=True,
-        help=tpm_help_texts["AVAILABLE_CANNOT_BE_DESELECTED"],
-    ),
-    GuidedCapability.CORE_BOOT_UNENCRYPTED: TPMChoice(
-        enabled=False, default=False, help=tpm_help_texts["UNAVAILABLE"]
-    ),
-    GuidedCapability.CORE_BOOT_PREFER_ENCRYPTED: TPMChoice(
-        enabled=True, default=True, help=tpm_help_texts["AVAILABLE_CAN_BE_DESELECTED"]
-    ),
-    GuidedCapability.CORE_BOOT_PREFER_UNENCRYPTED: TPMChoice(
-        enabled=True, default=False, help=tpm_help_texts["AVAILABLE_CAN_BE_DESELECTED"]
-    ),
+    "ENCRYPTED": _("The entire disk will be encrypted and protected by the TPM."),
+    "UNENCRYPTED": _("The disk will not be encrypted."),
 }
 
 
@@ -251,7 +214,12 @@ class GuidedForm(Form):
         _("Use entire disk as an LVM group  (encryption optional)"),
         help=_("You can choose to encrypt the LVM group with LUKS on the next screen."),
     )
-    choice_tpm = RadioButtonField(group, _("Full disk encryption with TPM"), help="")
+    choice_core_boot_classic_encrypted = RadioButtonField(
+        group, _("Full disk encryption with TPM"), help=""
+    )
+    choice_core_boot_classic_unencrypted = RadioButtonField(
+        group, _("No encryption"), help=""
+    )
     choice_custom = RadioButtonField(group, _("Custom storage layout"), help=NO_HELP)
 
     ok_label = _("Continue")
@@ -300,7 +268,10 @@ class GuidedForm(Form):
         ):
             self.remove_field("choice_lvm")
         if not any(c.is_core_boot() for c in all_caps):
-            self.remove_field("choice_tpm")
+            self.remove_field("choice_core_boot_classic_encrypted")
+            self.remove_field("choice_core_boot_classic_unencrypted")
+        elif not any(self._should_show_unencrypted_radio(t) for t in targets):
+            self.remove_field("choice_core_boot_classic_unencrypted")
         if not offer_manual:
             self.remove_field("choice_custom")
 
@@ -315,12 +286,65 @@ class GuidedForm(Form):
     def _field_present(self, name):
         return any(bf.field.name == name for bf in self._fields)
 
+    def _should_show_unencrypted_radio(self, val):
+        """Decide whether to show the core boot classic unencrypted radio.
+
+        The installer deliberately masks the unencrypted core boot classic
+        option in normal scenarios. When non-core-boot caps (DIRECT, LVM,
+        ...) are also available, the user can pick those for an unencrypted
+        install, and showing a separate "no encryption" radio would be
+        redundant and confusing.
+
+        The unencrypted radio is shown only when no non-core-boot caps
+        (DIRECT, LVM, ...) are in allowed, regardless of which core-boot
+        cap is present:
+
+        - CORE_BOOT_PREFER_ENCRYPTED or CORE_BOOT_PREFER_UNENCRYPTED: the
+          user can toggle between encrypted and unencrypted.
+
+        - CORE_BOOT_UNENCRYPTED: it is the only guided option left. This
+          preserves existing behavior for Ubuntu Core without TPM. There
+          is a slight chance we end up here if a "repairable" TPM
+          unavailability (e.g. running in a VM) is compounded by other
+          problems that disallow all non-core-boot caps.
+
+        The radio is hidden (or grayed out, in mixed-disk scenarios) when
+        non-core-boot caps (DIRECT, LVM, ...) are in allowed: the user picks
+        DIRECT/LVM for unencrypted, and the unencrypted core boot classic
+        option is deliberately masked.
+
+        In mixed-disk scenarios (some disks need the radio, others don't),
+        the radio is kept in the form but grayed out per-disk when the
+        current disk doesn't need it. This avoids the complexity of dynamic
+        field management while ensuring the radio is never selectable when
+        it shouldn't be.
+        """
+        core_boot_caps = [c for c in val.allowed if c.is_core_boot()]
+        if not core_boot_caps:
+            return False
+        has_non_core_boot = (
+            GuidedCapability.DIRECT in val.allowed
+            or GuidedCapability.DD in val.allowed
+            or GuidedCapability.LVM in val.allowed
+            or GuidedCapability.LVM_LUKS in val.allowed
+        )
+        if has_non_core_boot:
+            return False
+        # Only core-boot caps, no DIRECT/LVM
+        cap = core_boot_caps[0]
+        return cap in (
+            GuidedCapability.CORE_BOOT_PREFER_ENCRYPTED,
+            GuidedCapability.CORE_BOOT_PREFER_UNENCRYPTED,
+            GuidedCapability.CORE_BOOT_UNENCRYPTED,
+        )
+
     def _select_disk(self, sender, val):
         if val is None:
             for name in (
                 "choice_direct",
                 "choice_lvm",
-                "choice_tpm",
+                "choice_core_boot_classic_encrypted",
+                "choice_core_boot_classic_unencrypted",
             ):
                 if self._field_present(name):
                     getattr(self, name).enabled = False
@@ -346,25 +370,48 @@ class GuidedForm(Form):
             if d.capability == GuidedCapability.CORE_BOOT_ENCRYPTED:
                 disallowed_encrypted_reason = d.message
 
-        if self._field_present("choice_tpm"):
+        has_classic = (
+            GuidedCapability.DIRECT in val.allowed
+            or GuidedCapability.DD in val.allowed
+            or GuidedCapability.LVM in val.allowed
+            or GuidedCapability.LVM_LUKS in val.allowed
+        )
+
+        if self._field_present("choice_core_boot_classic_encrypted"):
             if core_boot_caps:
                 cap = core_boot_caps[0]
-                tpm_choice = choices[cap]
-                self.choice_tpm.enabled = tpm_choice.enabled
-                self.choice_tpm.help = tpm_choice.help
-                if disallowed_encrypted_reason:
-                    self.choice_tpm.help = tpm_choice.help.format(
-                        reason=disallowed_encrypted_reason
+                if cap == GuidedCapability.CORE_BOOT_UNENCRYPTED:
+                    self.choice_core_boot_classic_encrypted.enabled = False
+                    self.choice_core_boot_classic_encrypted.help = (
+                        disallowed_encrypted_reason
                     )
-            else:
-                self.choice_tpm.enabled = False
-                core_boot_disallowed = [
-                    d for d in val.disallowed if d.capability.is_core_boot()
-                ]
-                if core_boot_disallowed:
-                    self.choice_tpm.help = core_boot_disallowed[0].message
                 else:
-                    self.choice_tpm.help = ""
+                    self.choice_core_boot_classic_encrypted.enabled = True
+                    self.choice_core_boot_classic_encrypted.help = tpm_help_texts[
+                        "ENCRYPTED"
+                    ]
+            else:
+                self.choice_core_boot_classic_encrypted.enabled = False
+
+        if self._field_present("choice_core_boot_classic_unencrypted"):
+            if self._should_show_unencrypted_radio(val):
+                self.choice_core_boot_classic_unencrypted.enabled = True
+                if has_classic:
+                    self.choice_core_boot_classic_unencrypted.widget.set_label(
+                        _("Core boot classic — no encryption")
+                    )
+                else:
+                    self.choice_core_boot_classic_unencrypted.widget.set_label(
+                        _("No encryption")
+                    )
+                self.choice_core_boot_classic_unencrypted.help = tpm_help_texts[
+                    "UNENCRYPTED"
+                ]
+            else:
+                # Mixed-disk scenario: the radio is kept for other targets
+                # but masked for this disk because non-core-boot caps are
+                # available. Gray it out so it's not selectable.
+                self.choice_core_boot_classic_unencrypted.enabled = False
 
         # Preserve the user's current radio selection when it is still valid for
         # the newly selected disk; only fall back to a default when the current
@@ -379,7 +426,8 @@ class GuidedForm(Form):
 
     def _current_selection(self):
         for name in (
-            "choice_tpm",
+            "choice_core_boot_classic_encrypted",
+            "choice_core_boot_classic_unencrypted",
             "choice_lvm",
             "choice_direct",
             "choice_custom",
@@ -389,25 +437,28 @@ class GuidedForm(Form):
         return None
 
     def _select_default(self, val):
-        # Priority: TPM/core-boot > LVM > direct > custom. Use
-        # widget.set_state(True) (not .value = True) so the radio group's other
-        # members are deselected (urwid's `state` property setter bypasses
-        # RadioButton.set_state's group handling).
+        # Priority: LVM > core-boot encrypted > core-boot unencrypted >
+        # direct > custom. TPM/FDE is experimental and only selected by
+        # default when no non-core-boot caps are available. Use
+        # widget.set_state(True) (not .value = True) so the radio group's
+        # other members are deselected (urwid's `state` property setter
+        # bypasses RadioButton.set_state's group handling).
         target = None
-        core_boot_caps = [c for c in val.allowed if c.is_core_boot()]
-        if core_boot_caps and self._field_present("choice_tpm"):
-            cap = core_boot_caps[0]
-            tpm_choice = choices[cap]
-            if tpm_choice.default:
-                target = self.choice_tpm
-            else:
-                # TPM is available but not the default — explicitly deselect it
-                # so urwid's default (first radio True) doesn't leave it
-                # selected.
-                self.choice_tpm.widget.set_state(False)
-        if target is None:
-            if self._field_present("choice_lvm") and self.choice_lvm.enabled:
-                target = self.choice_lvm
+        if self._field_present("choice_lvm") and self.choice_lvm.enabled:
+            target = self.choice_lvm
+        else:
+            core_boot_caps = [c for c in val.allowed if c.is_core_boot()]
+            if core_boot_caps:
+                cap = core_boot_caps[0]
+                if cap == GuidedCapability.CORE_BOOT_ENCRYPTED:
+                    target = self.choice_core_boot_classic_encrypted
+                elif cap == GuidedCapability.CORE_BOOT_PREFER_ENCRYPTED:
+                    target = self.choice_core_boot_classic_encrypted
+                elif cap == GuidedCapability.CORE_BOOT_PREFER_UNENCRYPTED:
+                    target = self.choice_core_boot_classic_unencrypted
+                elif cap == GuidedCapability.CORE_BOOT_UNENCRYPTED:
+                    if self._field_present("choice_core_boot_classic_unencrypted"):
+                        target = self.choice_core_boot_classic_unencrypted
             elif self._field_present("choice_direct") and self.choice_direct.enabled:
                 target = self.choice_direct
             elif self._field_present("choice_custom"):
@@ -427,7 +478,8 @@ class GuidedForm(Form):
         radio_names = [
             "choice_direct",
             "choice_lvm",
-            "choice_tpm",
+            "choice_core_boot_classic_encrypted",
+            "choice_core_boot_classic_unencrypted",
             "choice_custom",
         ]
         radio_t0 = None
@@ -641,6 +693,10 @@ class GuidedDiskSelectionView(BaseView):
     │         You can choose to encrypt the LVM group with LUKS on the   │
     │         next screen.                                               │
     │                                                                    │
+    │    ( )  Full disk encryption with TPM                              │
+    │         The entire disk will be encrypted and protected by the     │
+    │         TPM.                                                       │
+    │                                                                    │
     │    ( )  Custom storage layout                                      │
     │                                                                    │
     │                          [ Continue ]   [ Back ]                   │
@@ -727,17 +783,25 @@ class GuidedDiskSelectionView(BaseView):
             )
             return
 
-        if form._field_present("choice_tpm") and form.choice_tpm.value:
-            core_boot_caps = [c for c in target.allowed if c.is_core_boot()]
-            if (
-                core_boot_caps
-                and core_boot_caps[0] == GuidedCapability.CORE_BOOT_UNENCRYPTED
-            ):
-                capability = GuidedCapability.CORE_BOOT_UNENCRYPTED
-            else:
-                capability = GuidedCapability.CORE_BOOT_ENCRYPTED
+        if (
+            form._field_present("choice_core_boot_classic_encrypted")
+            and form.choice_core_boot_classic_encrypted.value
+        ):
             self.controller.guided_choice(
-                GuidedChoiceV2(target=target, capability=capability)
+                GuidedChoiceV2(
+                    target=target, capability=GuidedCapability.CORE_BOOT_ENCRYPTED
+                )
+            )
+            return
+
+        if (
+            form._field_present("choice_core_boot_classic_unencrypted")
+            and form.choice_core_boot_classic_unencrypted.value
+        ):
+            self.controller.guided_choice(
+                GuidedChoiceV2(
+                    target=target, capability=GuidedCapability.CORE_BOOT_UNENCRYPTED
+                )
             )
             return
 
@@ -745,10 +809,14 @@ class GuidedDiskSelectionView(BaseView):
             self.controller.guided_lvm(target, self.form.disk_by_id)
             return
 
-        # If choice_tpm is present but not selected (e.g. PREFER_UNENCRYPTED
-        # with default=False, or UNENCRYPTED with the radio disabled), route to
-        # CORE_BOOT_UNENCRYPTED as the fallback for core-boot-only disks.
-        if form._field_present("choice_tpm"):
+        # Fallback for CORE_BOOT_UNENCRYPTED when the unencrypted radio was
+        # removed at init time (no other guided option was available). This
+        # preserves existing behavior for Ubuntu Core without TPM.
+        core_boot_caps = [c for c in target.allowed if c.is_core_boot()]
+        if (
+            core_boot_caps
+            and core_boot_caps[0] == GuidedCapability.CORE_BOOT_UNENCRYPTED
+        ):
             self.controller.guided_choice(
                 GuidedChoiceV2(
                     target=target,
