@@ -126,28 +126,29 @@ class StorageController(SubiquityTuiController, StorageManipulator):
             self.app.answers["storage-confirmed"] = True
             self.ui.body.done(self.ui.body.form)
         if self.answers["guided"]:
-            targets = self.ui.body.form.targets
+            form = self.ui.body.form
+            targets = form.targets
             if "guided-index" in self.answers:
                 target = targets[self.answers["guided-index"]]
             elif "guided-label" in self.answers:
                 label = self.answers["guided-label"]
-                disk_by_id = self.ui.body.form.disk_by_id
+                disk_by_id = form.disk_by_id
                 [target] = [t for t in targets if disk_by_id[t.disk_id].label == label]
+            else:
+                target = targets[0]
+            form.disk.value = target
+            form._select_disk(None, target)
             method = self.answers.get("guided-method")
-            value = {
-                "disk": target,
-                "use_lvm": method == "lvm",
-            }
-            self.ui.body.form.guided_choice.value = value
-            self.ui.body.done(None)
-            if method == "lvm":
+            passphrase = self.answers.get("guided-passphrase")
+            if method == "lvm" and form._field_present("choice_lvm"):
+                form.choice_lvm.widget.set_state(True)
+                self.ui.body.done(None)
                 # Selecting LVM pushes the dedicated LVM/encryption screen,
                 # which must also be completed (with or without encryption)
                 # before the flow advances to the storage view.
                 while not isinstance(self.ui.body, GuidedLVMView):
                     await asyncio.sleep(0.1)
                 lvm_form = self.ui.body.form
-                passphrase = self.answers.get("guided-passphrase")
                 if passphrase is not None:
                     lvm_form.encrypt.value = True
                     luks_form = lvm_form.luks_options.widget.form
@@ -157,6 +158,13 @@ class StorageController(SubiquityTuiController, StorageManipulator):
                 else:
                     lvm_form.encrypt.value = False
                 self.ui.body.done(lvm_form)
+            elif method in ("direct", None) and form._field_present("choice_direct"):
+                form.choice_direct.widget.set_state(True)
+                self.ui.body.done(None)
+            else:
+                # The default radio was already selected by _select_disk
+                # (e.g. a core-boot-classic disk with no DIRECT/LVM option).
+                self.ui.body.done(None)
             self.app.answers["storage-confirmed"] = True
             while not isinstance(self.ui.body, StorageView):
                 await asyncio.sleep(0.1)

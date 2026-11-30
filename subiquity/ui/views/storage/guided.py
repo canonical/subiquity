@@ -18,7 +18,7 @@ import pathlib
 from typing import Optional
 
 import attr
-from urwid import Text, connect_signal
+from urwid import Divider, Padding, Text, connect_signal
 
 from subiquity.common.types.storage import (
     Disk,
@@ -241,28 +241,37 @@ choices = {
 }
 
 
-class GuidedChoiceForm(SubForm):
+class GuidedForm(Form):
+    group = []
+
     disk = ChoiceField(caption=NO_CAPTION, help=NO_HELP, choices=["x"])
-    use_lvm = BooleanField(
-        _("Set up this disk as an LVM group  (encryption optional)"),
+    choice_direct = RadioButtonField(group, _("Use entire disk"), help=NO_HELP)
+    choice_lvm = RadioButtonField(
+        group,
+        _("Use entire disk as an LVM group  (encryption optional)"),
         help=_("You can choose to encrypt the LVM group with LUKS on the next screen."),
     )
-    use_tpm = BooleanField(_("Full disk encryption with TPM"))
+    choice_tpm = RadioButtonField(group, _("Full disk encryption with TPM"), help="")
+    choice_custom = RadioButtonField(group, _("Custom storage layout"), help=NO_HELP)
 
-    def __init__(self, parent):
-        super().__init__(parent, initial={"use_lvm": True})
-        self.tpm_choice = None
+    ok_label = _("Continue")
+    cancel_label = _("Back")
+
+    def __init__(self, targets, disk_by_id, offer_manual):
+        self.targets = targets
+        self.disk_by_id = disk_by_id
+        self.offer_manual = offer_manual
+        super().__init__()
 
         options = []
         tables = []
         initial = -1
 
         all_caps = set()
-
-        for target in parent.targets:
+        for target in targets:
             all_caps.update(target.allowed)
             all_caps.update(d.capability for d in target.disallowed)
-            disk = parent.disk_by_id[target.disk_id]
+            disk = disk_by_id[target.disk_id]
             for obj, cells in summarize_device(disk):
                 table = TablePile([TableRow(cells)])
                 tables.append(table)
@@ -281,60 +290,164 @@ class GuidedChoiceForm(SubForm):
         self.disk.widget.options = options
         self.disk.widget.index = initial
         connect_signal(self.disk.widget, "select", self._select_disk)
-        self._select_disk(None, self.disk.value)
 
-        if GuidedCapability.LVM not in all_caps:
-            self.remove_field("use_lvm")
-        core_boot_caps = [c for c in all_caps if c.is_core_boot()]
-        if not core_boot_caps:
-            self.remove_field("use_tpm")
+        # View-level radio presence: a radio is shown only if at least one
+        # target supports the corresponding capability.
+        if not (GuidedCapability.DIRECT in all_caps or GuidedCapability.DD in all_caps):
+            self.remove_field("choice_direct")
+        if not (
+            GuidedCapability.LVM in all_caps or GuidedCapability.LVM_LUKS in all_caps
+        ):
+            self.remove_field("choice_lvm")
+        if not any(c.is_core_boot() for c in all_caps):
+            self.remove_field("choice_tpm")
+        if not offer_manual:
+            self.remove_field("choice_custom")
+
+        # During construction the radios are in urwid's default state (the
+        # first one selected), which is not a real user choice. Apply the real
+        # default for the initially-selected disk; later (user-driven) disk
+        # changes preserve the current selection when still valid.
+        self._initialized = False
+        self._select_disk(None, self.disk.value)
+        self._initialized = True
+
+    def _field_present(self, name):
+        return any(bf.field.name == name for bf in self._fields)
 
     def _select_disk(self, sender, val):
-        self.use_lvm.enabled = GuidedCapability.LVM in val.allowed
+        if val is None:
+            for name in (
+                "choice_direct",
+                "choice_lvm",
+                "choice_tpm",
+            ):
+                if self._field_present(name):
+                    getattr(self, name).enabled = False
+            self.validated()
+            return
+
+        direct_ok = (
+            GuidedCapability.DIRECT in val.allowed or GuidedCapability.DD in val.allowed
+        )
+        lvm_ok = (
+            GuidedCapability.LVM in val.allowed
+            or GuidedCapability.LVM_LUKS in val.allowed
+        )
+
+        if self._field_present("choice_direct"):
+            self.choice_direct.enabled = direct_ok
+        if self._field_present("choice_lvm"):
+            self.choice_lvm.enabled = lvm_ok
+
         core_boot_caps = [c for c in val.allowed if c.is_core_boot()]
-        if core_boot_caps:
-            assert len(val.allowed) == 1
-            cap = core_boot_caps[0]
-            reason = ""
-            for disallowed in val.disallowed:
-                if disallowed.capability == GuidedCapability.CORE_BOOT_ENCRYPTED:
-                    reason = disallowed.message
-            self.tpm_choice = choices[cap]
-            self.use_tpm.enabled = self.tpm_choice.enabled
-            self.use_tpm.value = self.tpm_choice.default
-            self.use_tpm.help = self.tpm_choice.help
-            self.use_tpm.help = self.tpm_choice.help.format(reason=reason)
-        else:
-            self.use_tpm.enabled = False
-            core_boot_disallowed = [
-                d for d in val.disallowed if d.capability.is_core_boot()
-            ]
-            if core_boot_disallowed:
-                self.use_tpm.help = core_boot_disallowed[0].message
+        disallowed_encrypted_reason = ""
+        for d in val.disallowed:
+            if d.capability == GuidedCapability.CORE_BOOT_ENCRYPTED:
+                disallowed_encrypted_reason = d.message
+
+        if self._field_present("choice_tpm"):
+            if core_boot_caps:
+                cap = core_boot_caps[0]
+                tpm_choice = choices[cap]
+                self.choice_tpm.enabled = tpm_choice.enabled
+                self.choice_tpm.help = tpm_choice.help
+                if disallowed_encrypted_reason:
+                    self.choice_tpm.help = tpm_choice.help.format(
+                        reason=disallowed_encrypted_reason
+                    )
             else:
-                self.use_tpm.help = ""
+                self.choice_tpm.enabled = False
+                core_boot_disallowed = [
+                    d for d in val.disallowed if d.capability.is_core_boot()
+                ]
+                if core_boot_disallowed:
+                    self.choice_tpm.help = core_boot_disallowed[0].message
+                else:
+                    self.choice_tpm.help = ""
 
-            self.tpm_choice = None
-
-
-class GuidedForm(Form):
-    group = []
-
-    guided = RadioButtonField(group, _("Use an entire disk"), help=NO_HELP)
-    guided_choice = SubFormField(GuidedChoiceForm, "", help=NO_HELP)
-    custom = RadioButtonField(group, _("Custom storage layout"), help=NO_HELP)
-
-    cancel_label = _("Back")
-
-    def __init__(self, targets, disk_by_id):
-        self.targets = targets
-        self.disk_by_id = disk_by_id
-        super().__init__()
-        connect_signal(self.guided.widget, "change", self._toggle_guided)
-
-    def _toggle_guided(self, sender, new_value):
-        self.guided_choice.enabled = new_value
+        # Preserve the user's current radio selection when it is still valid for
+        # the newly selected disk; only fall back to a default when the current
+        # selection is no longer enabled (or none was selected). On the initial
+        # setup (before the user has chosen anything) always apply the default.
+        current = self._current_selection()
+        if self._initialized and current is not None and current.enabled:
+            pass
+        else:
+            self._select_default(val)
         self.validated()
+
+    def _current_selection(self):
+        for name in (
+            "choice_tpm",
+            "choice_lvm",
+            "choice_direct",
+            "choice_custom",
+        ):
+            if self._field_present(name) and getattr(self, name).value:
+                return getattr(self, name)
+        return None
+
+    def _select_default(self, val):
+        # Priority: TPM/core-boot > LVM > direct > custom. Use
+        # widget.set_state(True) (not .value = True) so the radio group's other
+        # members are deselected (urwid's `state` property setter bypasses
+        # RadioButton.set_state's group handling).
+        target = None
+        core_boot_caps = [c for c in val.allowed if c.is_core_boot()]
+        if core_boot_caps and self._field_present("choice_tpm"):
+            cap = core_boot_caps[0]
+            tpm_choice = choices[cap]
+            if tpm_choice.default:
+                target = self.choice_tpm
+            else:
+                # TPM is available but not the default — explicitly deselect it
+                # so urwid's default (first radio True) doesn't leave it
+                # selected.
+                self.choice_tpm.widget.set_state(False)
+        if target is None:
+            if self._field_present("choice_lvm") and self.choice_lvm.enabled:
+                target = self.choice_lvm
+            elif self._field_present("choice_direct") and self.choice_direct.enabled:
+                target = self.choice_direct
+            elif self._field_present("choice_custom"):
+                target = self.choice_custom
+        if target is not None:
+            target.widget.set_state(True)
+
+    def as_screen(self, focus_buttons=True, excerpt=None, narrow_rows=False):
+        # Custom layout: the disk selector, then a "How to install:" section
+        # title, then the capability radios indented under it. The radio tables
+        # are bound together so their columns align.
+        rows = [
+            self.disk._table,
+            Divider(),
+            Text(_("How to install:")),
+        ]
+        radio_names = [
+            "choice_direct",
+            "choice_lvm",
+            "choice_tpm",
+            "choice_custom",
+        ]
+        radio_t0 = None
+        for name in radio_names:
+            if not self._field_present(name):
+                continue
+            bf = getattr(self, name)
+            if radio_t0 is None:
+                radio_t0 = bf._table
+            else:
+                radio_t0.bind(bf._table)
+            rows.append(Divider())
+            rows.append(Padding(bf._table, left=2))
+        return screen(
+            rows,
+            self.buttons,
+            focus_buttons=focus_buttons,
+            excerpt=excerpt,
+            narrow_rows=narrow_rows,
+        )
 
 
 HELP = _("""
@@ -509,21 +622,28 @@ it at your own risk...
             )
 
 
+guided_subtitle = _("Choose a disk to install to, and how to install on it:")
+
+
 class GuidedDiskSelectionView(BaseView):
     """
     ┌────────────────────────────────────────────────────────────────────┐
     │                                                                    │
-    │  Configure a guided storage layout, or create a custom one:        │
+    │  Choose a disk to install to, and how to install on it:            │
     │                                                                    │
-    │  ( ) Use an entire disk                                            │
+    │  [ sda  local disk  500.000G  ▾ ]                                  │
     │                                                                    │
-    │    [ sda  local disk  500.000G  ▾ ]                                │
+    │  How to install:                                                   │
     │                                                                    │
-    │    [X] Set up this disk as an LVM group  (encryption optional)     │
+    │    ( )  Use entire disk                                            │
     │                                                                    │
-    │  ( ) Custom storage layout                                         │
+    │    (X)  Use entire disk as an LVM group  (encryption optional)     │
+    │         You can choose to encrypt the LVM group with LUKS on the   │
+    │         next screen.                                               │
     │                                                                    │
-    │                          [ Done ]   [ Back ]                       │
+    │    ( )  Custom storage layout                                      │
+    │                                                                    │
+    │                          [ Continue ]   [ Back ]                   │
     └────────────────────────────────────────────────────────────────────┘
     """
 
@@ -554,19 +674,13 @@ class GuidedDiskSelectionView(BaseView):
                     encryption_unavail_reason = disallowed.message
 
         if any_ok:
-            show_form = self.form = GuidedForm(targets=reformats, disk_by_id=disk_by_id)
-
-            if not offer_manual:
-                show_form = self.form.guided_choice.widget.form
-                excerpt = _("Choose a disk to install to:")
-            else:
-                excerpt = _(subtitle)
-
-            connect_signal(show_form, "submit", self.done)
-            connect_signal(show_form, "cancel", self.cancel)
-
+            self.form = GuidedForm(
+                targets=reformats, disk_by_id=disk_by_id, offer_manual=offer_manual
+            )
+            connect_signal(self.form, "submit", self.done)
+            connect_signal(self.form, "cancel", self.cancel)
             super().__init__(
-                show_form.as_screen(focus_buttons=False, excerpt=_(excerpt))
+                self.form.as_screen(focus_buttons=False, excerpt=_(guided_subtitle))
             )
         elif encryption_unavail_reason:
             super().__init__(
@@ -601,36 +715,56 @@ class GuidedDiskSelectionView(BaseView):
         return (_("Help on guided storage configuration"), rewrap(_(HELP)))
 
     def done(self, sender):
-        results = self.form.as_data()
-        if results["guided"]:
-            guided_choice = results["guided_choice"]
-            target = guided_choice["disk"]
-            tpm_choice = self.form.guided_choice.widget.form.tpm_choice
-            if tpm_choice is not None:
-                if guided_choice.get("use_tpm", tpm_choice.default):
-                    capability = GuidedCapability.CORE_BOOT_ENCRYPTED
-                else:
-                    capability = GuidedCapability.CORE_BOOT_UNENCRYPTED
-                self.controller.guided_choice(
-                    GuidedChoiceV2(target=target, capability=capability)
-                )
-            elif guided_choice.get("use_lvm", False):
-                self.controller.guided_lvm(target, self.form.disk_by_id)
-            else:
-                if GuidedCapability.DD in target.allowed:
-                    capability = GuidedCapability.DD
-                else:
-                    capability = GuidedCapability.DIRECT
-                self.controller.guided_choice(
-                    GuidedChoiceV2(target=target, capability=capability)
-                )
-        else:
+        form = self.form
+        target: GuidedStorageTargetReformat = form.disk.value
+
+        if form._field_present("choice_custom") and form.choice_custom.value:
             self.controller.guided_choice(
                 GuidedChoiceV2(
                     target=GuidedStorageTargetManual(),
                     capability=GuidedCapability.MANUAL,
                 )
             )
+            return
+
+        if form._field_present("choice_tpm") and form.choice_tpm.value:
+            core_boot_caps = [c for c in target.allowed if c.is_core_boot()]
+            if (
+                core_boot_caps
+                and core_boot_caps[0] == GuidedCapability.CORE_BOOT_UNENCRYPTED
+            ):
+                capability = GuidedCapability.CORE_BOOT_UNENCRYPTED
+            else:
+                capability = GuidedCapability.CORE_BOOT_ENCRYPTED
+            self.controller.guided_choice(
+                GuidedChoiceV2(target=target, capability=capability)
+            )
+            return
+
+        if form._field_present("choice_lvm") and form.choice_lvm.value:
+            self.controller.guided_lvm(target, self.form.disk_by_id)
+            return
+
+        # If choice_tpm is present but not selected (e.g. PREFER_UNENCRYPTED
+        # with default=False, or UNENCRYPTED with the radio disabled), route to
+        # CORE_BOOT_UNENCRYPTED as the fallback for core-boot-only disks.
+        if form._field_present("choice_tpm"):
+            self.controller.guided_choice(
+                GuidedChoiceV2(
+                    target=target,
+                    capability=GuidedCapability.CORE_BOOT_UNENCRYPTED,
+                )
+            )
+            return
+
+        # choice_direct
+        if GuidedCapability.DD in target.allowed:
+            capability = GuidedCapability.DD
+        else:
+            capability = GuidedCapability.DIRECT
+        self.controller.guided_choice(
+            GuidedChoiceV2(target=target, capability=capability)
+        )
 
     def manual(self, sender):
         self.controller.guided_choice(
