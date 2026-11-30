@@ -57,8 +57,6 @@ from subiquitycore.view import BaseView
 
 log = logging.getLogger("subiquity.ui.views.storage.guided")
 
-subtitle = _("Configure a guided storage layout, or create a custom one:")
-
 
 class LUKSOptionsForm(SubForm):
     passphrase = PasswordField(_("Passphrase:"))
@@ -82,18 +80,90 @@ class LUKSOptionsForm(SubForm):
             return _("Passphrases do not match")
 
 
-class LVMOptionsForm(SubForm):
-    def __init__(self, parent):
-        super().__init__(parent)
+class LVMOptionsForm(Form):
+    cancel_label = _("Back")
+
+    def __init__(self):
+        super().__init__(initial={"encrypt": False})
         connect_signal(self.encrypt.widget, "change", self._toggle)
         self.luks_options.enabled = self.encrypt.value
 
-    def _toggle(self, sender, val):
-        self.luks_options.enabled = val
+    def _toggle(self, sender, encrypt: bool) -> None:
+        self.luks_options.enabled = encrypt
         self.validated()
 
     encrypt = BooleanField(_("Encrypt the LVM group with LUKS"), help=NO_HELP)
     luks_options = SubFormField(LUKSOptionsForm, "", help=NO_HELP)
+
+
+class GuidedLVMView(BaseView):
+    """
+    ┌────────────────────────────────────────────────────────────────────┐
+    │                                                                    │
+    │  You chose to set up the LVM group on sda (500.000G).              │
+    │  Encrypt the LVM group with LUKS?                                  │
+    │                                                                    │
+    │    [X]  Encrypt the LVM group with LUKS                            │
+    │                                                                    │
+    │      Passphrase:         [ ********                  ]             │
+    │      Confirm passphrase: [ ********                  ]             │
+    │                                                                    │
+    │      [ ] Also create a recovery key                                │
+    │                                                                    │
+    │                          [ Done ]   [ Back ]                       │
+    └────────────────────────────────────────────────────────────────────┘
+    """
+
+    title = _("LVM encryption")
+
+    def __init__(
+        self,
+        controller,
+        target: GuidedStorageTargetReformat,
+        disk_by_id: dict[str, Disk],
+    ):
+        self.controller = controller
+        self.target = target
+        self.disk = disk_by_id[target.disk_id]
+        self.form = LVMOptionsForm()
+
+        connect_signal(self.form, "submit", self.done)
+        connect_signal(self.form, "cancel", self.cancel)
+
+        excerpt = _(
+            "You chose to set up the LVM group on {disk_id} ({size}).\n"
+            "Encrypt the LVM group with LUKS?"
+        ).format(disk_id=self.disk.label, size=humanize_size(self.disk.size))
+
+        super().__init__(self.form.as_screen(focus_buttons=False, excerpt=excerpt))
+
+    def done(self, sender):
+        results = self.form.as_data()
+        if results["encrypt"]:
+            recovery_key: Optional[RecoveryKey] = None
+            if results["luks_options"]["recovery_key"]:
+                recovery_key = RecoveryKey(
+                    live_location=str(pathlib.Path("~/recovery-key.txt").expanduser()),
+                    backup_location="var/log/installer/recovery-key.txt",
+                )
+            choice = GuidedChoiceV2(
+                target=self.target,
+                capability=GuidedCapability.LVM_LUKS,
+                password=results["luks_options"]["passphrase"],
+                recovery_key=recovery_key,
+            )
+        else:
+            choice = GuidedChoiceV2(
+                target=self.target,
+                capability=GuidedCapability.LVM,
+            )
+        self.controller.guided_choice(choice)
+
+    def cancel(self, btn=None):
+        self.controller.cancel_lvm()
+
+
+subtitle = _("Configure a guided storage layout, or create a custom one:")
 
 
 def summarize_device(disk: Disk) -> list[Any]:
@@ -180,8 +250,10 @@ choices = {
 
 class GuidedChoiceForm(SubForm):
     disk = ChoiceField(caption=NO_CAPTION, help=NO_HELP, choices=["x"])
-    use_lvm = BooleanField(_("Set up this disk as an LVM group"), help=NO_HELP)
-    lvm_options = SubFormField(LVMOptionsForm, "", help=NO_HELP)
+    use_lvm = BooleanField(
+        _("Set up this disk as an LVM group  (encryption optional)"),
+        help=_("You can choose to encrypt the LVM group with LUKS on the next screen."),
+    )
     use_tpm = BooleanField(_("Full disk encryption with TPM"))
 
     def __init__(self, parent):
@@ -217,11 +289,7 @@ class GuidedChoiceForm(SubForm):
         self.disk.widget.index = initial
         connect_signal(self.disk.widget, "select", self._select_disk)
         self._select_disk(None, self.disk.value)
-        connect_signal(self.use_lvm.widget, "change", self._toggle_lvm)
-        self._toggle_lvm(None, self.use_lvm.value)
 
-        if GuidedCapability.LVM_LUKS not in all_caps:
-            self.remove_field("lvm_options")
         if GuidedCapability.LVM not in all_caps:
             self.remove_field("use_lvm")
         core_boot_caps = [c for c in all_caps if c.is_core_boot()]
@@ -254,10 +322,6 @@ class GuidedChoiceForm(SubForm):
                 self.use_tpm.help = ""
 
             self.tpm_choice = None
-
-    def _toggle_lvm(self, sender, val):
-        self.lvm_options.enabled = val
-        self.validated()
 
 
 class GuidedForm(Form):
@@ -462,14 +526,7 @@ class GuidedDiskSelectionView(BaseView):
     │                                                                    │
     │    [ sda  local disk  500.000G  ▾ ]                                │
     │                                                                    │
-    │    [X] Set up this disk as an LVM group                            │
-    │                                                                    │
-    │        [ ] Encrypt the LVM group with LUKS                         │
-    │                                                                    │
-    │            Passphrase: [ ... ]                                     │
-    │            Confirm:    [ ... ]                                     │
-    │                                                                    │
-    │            [ ] Also create a recovery key                          │
+    │    [X] Set up this disk as an LVM group  (encryption optional)     │
     │                                                                    │
     │  ( ) Custom storage layout                                         │
     │                                                                    │
@@ -556,47 +613,31 @@ class GuidedDiskSelectionView(BaseView):
             guided_choice = results["guided_choice"]
             target = guided_choice["disk"]
             tpm_choice = self.form.guided_choice.widget.form.tpm_choice
-            password = None
-            recovery_key: Optional[RecoveryKey] = None
             if tpm_choice is not None:
                 if guided_choice.get("use_tpm", tpm_choice.default):
                     capability = GuidedCapability.CORE_BOOT_ENCRYPTED
                 else:
                     capability = GuidedCapability.CORE_BOOT_UNENCRYPTED
+                self.controller.guided_choice(
+                    GuidedChoiceV2(target=target, capability=capability)
+                )
             elif guided_choice.get("use_lvm", False):
-                opts = guided_choice.get("lvm_options", {})
-                if opts.get("encrypt", False):
-                    capability = GuidedCapability.LVM_LUKS
-                    password = opts["luks_options"]["passphrase"]
-                    if opts["luks_options"]["recovery_key"]:
-                        # There is only one encrypted LUKS (at max) in guided
-                        # so no need to prefix the locations with the name of
-                        # the VG.
-                        recovery_key = RecoveryKey(
-                            live_location=str(
-                                pathlib.Path("~/recovery-key.txt").expanduser()
-                            ),
-                            backup_location="var/log/installer/recovery-key.txt",
-                        )
-                else:
-                    capability = GuidedCapability.LVM
+                self.controller.guided_lvm(target, self.form.disk_by_id)
             else:
                 if GuidedCapability.DD in target.allowed:
                     capability = GuidedCapability.DD
                 else:
                     capability = GuidedCapability.DIRECT
-            choice = GuidedChoiceV2(
-                target=target,
-                capability=capability,
-                password=password,
-                recovery_key=recovery_key,
-            )
+                self.controller.guided_choice(
+                    GuidedChoiceV2(target=target, capability=capability)
+                )
         else:
-            choice = GuidedChoiceV2(
-                target=GuidedStorageTargetManual(),
-                capability=GuidedCapability.MANUAL,
+            self.controller.guided_choice(
+                GuidedChoiceV2(
+                    target=GuidedStorageTargetManual(),
+                    capability=GuidedCapability.MANUAL,
+                )
             )
-        self.controller.guided_choice(choice)
 
     def manual(self, sender):
         self.controller.guided_choice(

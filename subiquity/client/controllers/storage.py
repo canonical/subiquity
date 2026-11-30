@@ -37,7 +37,10 @@ from subiquity.models.storage import (
     raidlevels_by_value,
 )
 from subiquity.ui.views import GuidedDiskSelectionView, StorageView
-from subiquity.ui.views.storage.guided import GuidedDiskSelectionViewV2Debug
+from subiquity.ui.views.storage.guided import (
+    GuidedDiskSelectionViewV2Debug,
+    GuidedLVMView,
+)
 from subiquity.ui.views.storage.probing import ProbingFailed, SlowProbing
 from subiquitycore.async_helpers import run_bg_task
 from subiquitycore.view import BaseView
@@ -135,17 +138,25 @@ class StorageController(SubiquityTuiController, StorageManipulator):
                 "disk": target,
                 "use_lvm": method == "lvm",
             }
-            passphrase = self.answers.get("guided-passphrase")
-            if passphrase is not None:
-                value["lvm_options"] = {
-                    "encrypt": True,
-                    "luks_options": {
-                        "passphrase": passphrase,
-                        "confirm_passphrase": passphrase,
-                    },
-                }
             self.ui.body.form.guided_choice.value = value
             self.ui.body.done(None)
+            if method == "lvm":
+                # Selecting LVM pushes the dedicated LVM/encryption screen,
+                # which must also be completed (with or without encryption)
+                # before the flow advances to the storage view.
+                while not isinstance(self.ui.body, GuidedLVMView):
+                    await asyncio.sleep(0.1)
+                lvm_form = self.ui.body.form
+                passphrase = self.answers.get("guided-passphrase")
+                if passphrase is not None:
+                    lvm_form.encrypt.value = True
+                    luks_form = lvm_form.luks_options.widget.form
+                    luks_form.passphrase.value = passphrase
+                    luks_form.confirm_passphrase.value = passphrase
+                    luks_form.recovery_key.value = False
+                else:
+                    lvm_form.encrypt.value = False
+                self.ui.body.done(lvm_form)
             self.app.answers["storage-confirmed"] = True
             while not isinstance(self.ui.body, StorageView):
                 await asyncio.sleep(0.1)
@@ -304,6 +315,17 @@ class StorageController(SubiquityTuiController, StorageManipulator):
 
         run_bg_task(show_guided_and_redraw())
 
+    def guided_lvm(
+        self,
+        target: GuidedStorageTargetReformat,
+        disk_by_id: dict[str, Disk],
+    ):
+        async def show_lvm_and_redraw():
+            self.ui.set_body(GuidedLVMView(self, target, disk_by_id))
+            await self.app.redraw_screen()
+
+        run_bg_task(show_lvm_and_redraw())
+
     async def _guided(self):
         self.ui.set_body((await self.make_ui())())
 
@@ -313,6 +335,8 @@ class StorageController(SubiquityTuiController, StorageManipulator):
             await self.app.redraw_screen()
 
         run_bg_task(guided_and_redraw())
+
+    cancel_lvm = guided
 
     def reset(self, refresh_view: bool) -> None:
         async def reset_and_redraw():
