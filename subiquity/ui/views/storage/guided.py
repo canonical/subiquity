@@ -453,6 +453,30 @@ it at your own risk...
 
 
 class GuidedDiskSelectionView(BaseView):
+    """
+    ┌────────────────────────────────────────────────────────────────────┐
+    │                                                                    │
+    │  Configure a guided storage layout, or create a custom one:        │
+    │                                                                    │
+    │  ( ) Use an entire disk                                            │
+    │                                                                    │
+    │    [ sda  local disk  500.000G  ▾ ]                                │
+    │                                                                    │
+    │    [X] Set up this disk as an LVM group                            │
+    │                                                                    │
+    │        [ ] Encrypt the LVM group with LUKS                         │
+    │                                                                    │
+    │            Passphrase: [ ... ]                                     │
+    │            Confirm:    [ ... ]                                     │
+    │                                                                    │
+    │            [ ] Also create a recovery key                          │
+    │                                                                    │
+    │  ( ) Custom storage layout                                         │
+    │                                                                    │
+    │                          [ Done ]   [ Back ]                       │
+    └────────────────────────────────────────────────────────────────────┘
+    """
+
     title = _("Guided storage configuration")
 
     def __init__(self, controller, targets, disk_by_id):
