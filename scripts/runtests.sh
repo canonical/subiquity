@@ -210,7 +210,6 @@ LANG=C.UTF-8 timeout --foreground 60 \
     --output-base "$tmpdir" \
     --machine-config examples/machines/simple.json \
     --autoinstall examples/autoinstall/hybrid.yaml \
-    --dry-run-config examples/dry-run-configs/tpm.yaml \
     --firmware-type uefi \
     --kernel-cmdline autoinstall \
     --source-catalog examples/sources/tpm.yaml
@@ -225,7 +224,6 @@ LANG=C.UTF-8 timeout --foreground 60 \
     --output-base "$tmpdir" \
     --machine-config examples/machines/simple.json \
     --autoinstall examples/autoinstall/hybrid.yaml \
-    --dry-run-config examples/dry-run-configs/tpm.yaml \
     --firmware-type uefi \
     --snaps-from-examples \
     --kernel-cmdline autoinstall \
