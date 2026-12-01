@@ -61,7 +61,7 @@ class LUKSOptionsForm(SubForm):
     passphrase = PasswordField(_("Passphrase:"))
     confirm_passphrase = PasswordField(_("Confirm passphrase:"))
     recovery_key = BooleanField(
-        ("Also create a recovery key"),
+        _("Also create a recovery key"),
         help=_(
             "The key will be stored as"
             " ~/recovery-key.txt in the live system and will"
