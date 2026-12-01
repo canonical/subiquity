@@ -652,8 +652,6 @@ class TestCore(TestAPI):
                 "2",
                 "--source-catalog",
                 "examples/sources/install-canary.yaml",
-                "--dry-run-config",
-                "examples/dry-run-configs/tpm.yaml",
             ],
         )
         async with start_server(cfg, **kw) as inst:
@@ -701,8 +699,6 @@ class TestCore(TestAPI):
                 "2",
                 "--source-catalog",
                 "examples/sources/desktop.yaml",
-                "--dry-run-config",
-                "examples/dry-run-configs/tpm.yaml",
                 "--experimental-use-gap-tpm-fde",
             ],
         }
@@ -742,8 +738,6 @@ class TestCore(TestAPI):
                 "2",
                 "--source-catalog",
                 "examples/sources/install-canary.yaml",
-                "--dry-run-config",
-                "examples/dry-run-configs/tpm.yaml",
                 "--no-enhanced-secureboot",
             ],
         )
@@ -770,8 +764,6 @@ class TestCore(TestAPI):
                 "2",
                 "--source-catalog",
                 "examples/sources/install-canary.yaml",
-                "--dry-run-config",
-                "examples/dry-run-configs/tpm.yaml",
             ],
         )
         async with start_server(cfg, **kw) as inst:
@@ -796,8 +788,6 @@ class TestCore(TestAPI):
                 "2",
                 "--source-catalog",
                 "examples/sources/tpm.yaml",
-                "--dry-run-config",
-                "examples/dry-run-configs/tpm.yaml",
             ],
         )
         async with start_server(cfg, **kw) as inst:
@@ -846,8 +836,6 @@ class TestCore(TestAPI):
                 "2",
                 "--source-catalog",
                 "examples/sources/tpm.yaml",
-                "--dry-run-config",
-                "examples/dry-run-configs/tpm.yaml",
             ],
         )
         async with start_server(cfg, **kw) as inst:
@@ -887,8 +875,6 @@ class TestCore(TestAPI):
                 "2",
                 "--source-catalog",
                 "examples/sources/tpm.yaml",
-                "--dry-run-config",
-                "examples/dry-run-configs/tpm.yaml",
             ],
         )
         async with start_server(cfg, **kw) as inst:
