@@ -6,7 +6,10 @@ import urwid
 from subiquity.client.controllers.storage import StorageController
 from subiquity.common.storage import gaps
 from subiquity.models.storage import MiB, dehumanize_size
-from subiquity.models.tests.test_storage import make_model_and_disk
+from subiquity.models.tests.test_storage import (
+    make_btrfs_with_subvolumes,
+    make_model_and_disk,
+)
 from subiquity.ui.views.storage.partition import (
     PartitionForm,
     PartitionStretchy,
@@ -109,10 +112,7 @@ class PartitionViewTests(unittest.TestCase):
         }
         model, disk = make_model_and_disk()
         partition = model.add_partition(disk, size=512 * (2**20), offset=0)
-        fs = model.add_filesystem(partition, "btrfs")
-        for name, path in (("@", "/"), ("@home", "/home")):
-            model.add_subvolume(fs, name)
-            model.add_mount(fs, path, options=f"subvol={name}")
+        make_btrfs_with_subvolumes(model, partition)
         view, stretchy = make_partition_view(model, disk, partition=partition)
 
         self.assertFalse(stretchy.form.fstype.enabled)

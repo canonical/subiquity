@@ -26,6 +26,8 @@ from subiquity.common.storage.manipulator import StorageManipulator
 from subiquity.common.storage.spec import FileSystemSpec
 from subiquity.models.storage import FirmwareType, MiB, Partition, RecoveryKeyHandler
 from subiquity.models.tests.test_storage import (
+    assert_btrfs_with_subvolumes,
+    make_btrfs_with_subvolumes,
     make_disk,
     make_filesystem,
     make_lv,
@@ -47,6 +49,14 @@ def make_manipulator(firmware_type=None, storage_version=1):
 def make_manipulator_and_disk(firmware_type=None):
     manipulator = make_manipulator(firmware_type)
     return manipulator, make_disk(manipulator.model)
+
+
+REJECTED_SUBVOLUME_EDITS = (
+    ({"fstype": "ext4"}, "format"),
+    ({"mount": "/srv"}, "mounts"),
+    ({"mount": None}, "mounts"),
+    ({"wipe": "zero"}, "wipe"),
+)
 
 
 @attr.s(auto_attribs=True)
@@ -185,20 +195,7 @@ class TestStorageManipulator(unittest.TestCase):
     def _btrfs_with_subvolumes(self):
         manipulator, disk = make_manipulator_and_disk()
         p = make_partition(manipulator.model, disk, size=disk.size // 2)
-        fs = make_filesystem(manipulator.model, partition=p, fstype="btrfs")
-        # same order as guided_btrfs: @home before @
-        manipulator.create_mounted_subvolume(
-            fs, "@home", FileSystemSpec(mount="/home", options="subvol=@home")
-        )
-        manipulator.create_mounted_subvolume(
-            fs, "@", FileSystemSpec(mount="/", options="subvol=@")
-        )
-        return manipulator, disk, p, fs
-
-    def test_subvolume_mounts_all_tracked(self):
-        _, _, p, fs = self._btrfs_with_subvolumes()
-        self.assertEqual({"/", "/home"}, {m.path for m in fs.mounts()})
-        self.assertEqual(["/", "/home"], p.mount_paths)
+        return manipulator, disk, p, make_btrfs_with_subvolumes(manipulator.model, p)
 
     @parameterized.expand((("/",), ("/home",)))
     def test_unmount_one_subvolume_keeps_fs_mounted(self, path):
@@ -209,24 +206,23 @@ class TestStorageManipulator(unittest.TestCase):
         self.assertEqual(1, len(fs.mounts()))
         self.assertNotIn(path, p.mount_paths)
 
-    def test_resize_keeps_subvolume_layout(self):
-        manipulator, disk, p, fs = self._btrfs_with_subvolumes()
-        before = {(m.path, m.options) for m in fs.mounts()}
-        new_size = p.size + (1 << 30)
-        manipulator.partition_disk_handler(disk, {"size": new_size}, partition=p)
-        self.assertEqual(new_size, p.size)
-        self.assertIs(fs, p.fs())
-        self.assertEqual(before, {(m.path, m.options) for m in fs.mounts()})
-        self.assertEqual(["@", "@home"], sorted(sv.name for sv in fs._subvolumes))
-
     @parameterized.expand(
         (
-            ({"fstype": "ext4"}, "format"),
-            ({"mount": "/srv"}, "mounts"),
-            ({"mount": None}, "mounts"),
-            ({"wipe": "zero"}, "wipe"),
+            ({},),
+            # the current mount, as reported to clients, is not a change
+            ({"mount": "/"},),
         )
     )
+    def test_resize_keeps_subvolume_layout(self, extra):
+        manipulator, disk, p, fs = self._btrfs_with_subvolumes()
+        new_size = p.size + (1 << 30)
+        manipulator.partition_disk_handler(
+            disk, {"size": new_size, **extra}, partition=p
+        )
+        self.assertEqual(new_size, p.size)
+        assert_btrfs_with_subvolumes(self, p, fs)
+
+    @parameterized.expand(REJECTED_SUBVOLUME_EDITS)
     def test_edit_subvolume_fs_rejects_rebuild(self, spec, what):
         manipulator, disk, p, fs = self._btrfs_with_subvolumes()
         trailing = make_partition(manipulator.model, disk, size=disk.size // 4)
@@ -238,18 +234,7 @@ class TestStorageManipulator(unittest.TestCase):
         self.assertEqual(size, p.size)
         self.assertFalse(p.resize)
         self.assertEqual(offset, trailing.offset)
-        self.assertEqual(2, len(fs._subvolumes))
-        self.assertEqual(2, len(fs.mounts()))
-
-    def test_edit_subvolume_fs_accepts_unchanged_mount(self):
-        manipulator, disk, p, fs = self._btrfs_with_subvolumes()
-        new_size = p.size + (1 << 30)
-        manipulator.partition_disk_handler(
-            disk, {"size": new_size, "mount": "/"}, partition=p
-        )
-        self.assertEqual(new_size, p.size)
-        self.assertEqual(["/", "/home"], p.mount_paths)
-        self.assertEqual(2, len(fs._subvolumes))
+        assert_btrfs_with_subvolumes(self, p, fs)
 
     def test_can_only_add_boot_once(self):
         # This is really testing model code but it's much easier to test with a
@@ -966,34 +951,19 @@ class TestLogicalVolumeResize(unittest.TestCase):
         vg = make_vg(self.manipulator.model, [disk])
         half = gaps.align_down(gaps.largest_gap_size(vg) // 2, gaps.LVM_CHUNK_SIZE)
         lv = make_lv(self.manipulator.model, vg=vg, size=half)
-        fs = make_filesystem(self.manipulator.model, partition=lv, fstype="btrfs")
-        for name, path in (("@home", "/home"), ("@", "/")):
-            self.manipulator.create_mounted_subvolume(
-                fs, name, FileSystemSpec(mount=path, options=f"subvol={name}")
-            )
-        return vg, lv, fs
+        return vg, lv, make_btrfs_with_subvolumes(self.manipulator.model, lv)
 
     def test_resize_lv_keeps_subvolume_layout(self):
         vg, lv, fs = self._make_vg_with_btrfs_lv()
-        before = {(m.path, m.options) for m in fs.mounts()}
         new_size = lv.size + gaps.LVM_CHUNK_SIZE
         self.manipulator.logical_volume_handler(
             vg, {"size": new_size, "name": "renamed"}, partition=lv, gap=None
         )
         self.assertEqual(new_size, lv.size)
         self.assertEqual("renamed", lv.name)
-        self.assertIs(fs, lv.fs())
-        self.assertEqual(before, {(m.path, m.options) for m in fs.mounts()})
-        self.assertEqual(["@", "@home"], sorted(sv.name for sv in fs._subvolumes))
+        assert_btrfs_with_subvolumes(self, lv, fs)
 
-    @parameterized.expand(
-        (
-            ({"fstype": "ext4"}, "format"),
-            ({"mount": "/srv"}, "mounts"),
-            ({"mount": None}, "mounts"),
-            ({"wipe": "zero"}, "wipe"),
-        )
-    )
+    @parameterized.expand(REJECTED_SUBVOLUME_EDITS)
     def test_edit_lv_with_subvolumes_rejects_rebuild(self, spec, what):
         vg, lv, fs = self._make_vg_with_btrfs_lv()
         name, size = lv.name, lv.size
@@ -1003,5 +973,4 @@ class TestLogicalVolumeResize(unittest.TestCase):
             self.manipulator.logical_volume_handler(vg, spec, partition=lv, gap=None)
         self.assertEqual(name, lv.name)
         self.assertEqual(size, lv.size)
-        self.assertEqual(2, len(fs._subvolumes))
-        self.assertEqual(2, len(fs.mounts()))
+        assert_btrfs_with_subvolumes(self, lv, fs)

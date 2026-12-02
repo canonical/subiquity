@@ -70,6 +70,8 @@ from subiquity.models.source import CatalogEntryVariation
 from subiquity.models.storage import dehumanize_size
 from subiquity.models.tests.test_storage import (
     FakeStorageInfo,
+    assert_btrfs_with_subvolumes,
+    make_btrfs_with_subvolumes,
     make_disk,
     make_filesystem,
     make_model,
@@ -1159,43 +1161,25 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
     def _btrfs_subvolume_partition(self):
         self.ctrler.model, d = make_model_and_disk()
         p = make_partition(self.ctrler.model, d, size=d.size // 2)
-        fs = self.ctrler.model.add_filesystem(p, "btrfs")
-        for name, path in (("@home", "/home"), ("@", "/")):
-            self.ctrler.model.add_subvolume(fs, name)
-            self.ctrler.model.add_mount(fs, path, options=f"subvol={name}")
-        return d, p, fs
+        return d, p, make_btrfs_with_subvolumes(self.ctrler.model, p)
 
-    async def test_v2_edit_partition_POST_subvolumes_resize(self):
+    @parameterized.expand((("size_only",), ("echo_get",)))
+    async def test_v2_edit_partition_POST_subvolumes_resize(self, request_type):
         self.ctrler.app.opts.storage_version = 2
         d, p, fs = self._btrfs_subvolume_partition()
         new_size = p.size + (1 << 30)
-        data = ModifyPartitionV2(
-            disk_id=d.id, partition=Partition(number=p.number, size=new_size)
-        )
+        if request_type == "echo_get":
+            # GET -> change only the size -> POST must work: the mount reported
+            # by GET is echoed back unchanged.
+            partition = attrs.evolve(labels.for_client(p), size=new_size)
+            self.assertEqual("/", partition.mount)
+        else:
+            partition = Partition(number=p.number, size=new_size)
+        data = ModifyPartitionV2(disk_id=d.id, partition=partition)
         with mock.patch.object(self.ctrler, "v2_GET"):
             await self.ctrler.v2_edit_partition_POST(data)
         self.assertEqual(new_size, p.size)
-        self.assertIs(fs, p.fs())
-        self.assertEqual(["/", "/home"], p.mount_paths)
-        self.assertEqual(2, len(fs._subvolumes))
-
-    async def test_v2_edit_partition_POST_subvolumes_echo_get(self):
-        # GET -> change only the size -> POST must work: the mount reported
-        # by GET is echoed back unchanged.
-        self.ctrler.app.opts.storage_version = 2
-        d, p, fs = self._btrfs_subvolume_partition()
-        reported = labels.for_client(p)
-        self.assertEqual("/", reported.mount)
-        new_size = p.size + (1 << 30)
-        data = ModifyPartitionV2(
-            disk_id=d.id,
-            partition=attrs.evolve(reported, size=new_size),
-        )
-        with mock.patch.object(self.ctrler, "v2_GET"):
-            await self.ctrler.v2_edit_partition_POST(data)
-        self.assertEqual(new_size, p.size)
-        self.assertEqual(["/", "/home"], p.mount_paths)
-        self.assertEqual(2, len(fs._subvolumes))
+        assert_btrfs_with_subvolumes(self, p, fs)
 
     @parameterized.expand(
         (
@@ -1212,7 +1196,7 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
         )
         with self.assertRaisesRegex(StorageInvalidUsageError, what):
             await self.ctrler.v2_edit_partition_POST(data)
-        self.assertEqual(["/", "/home"], p.mount_paths)
+        assert_btrfs_with_subvolumes(self, p, fs)
 
     async def test_v2_edit_partition_POST_remove_mountpoint(self):
         self.ctrler.locked_probe_data = False
@@ -2239,10 +2223,10 @@ class TestGuided(IsolatedAsyncioTestCase):
             )
         )
         [d1p1, d1p2, d1p3] = self.d1.partitions()
-        self.assertEqual(p1mnt, d1p1.mount)
-        self.assertEqual("/boot", d1p2.mount)
+        self.assertEqual(p1mnt, d1p1.primary_mount_path)
+        self.assertEqual("/boot", d1p2.primary_mount_path)
         self.assertEqual("ext4", d1p2.fs().fstype)
-        self.assertIsNone(d1p3.mount)
+        self.assertIsNone(d1p3.primary_mount_path)
         self.assertIsNone(d1p3.fs())
         self.assertFalse(d1p1.preserve)
         self.assertFalse(d1p2.preserve)
@@ -2291,9 +2275,9 @@ class TestGuided(IsolatedAsyncioTestCase):
             {"name": "btrfs", "password": "passw0rd"}
         )
         [d1p1, d1p2, d1p3] = self.d1.partitions()
-        self.assertEqual("/boot/efi", d1p1.mount)
-        self.assertEqual("/boot", d1p2.mount)
-        self.assertIsNone(d1p3.mount)
+        self.assertEqual("/boot/efi", d1p1.primary_mount_path)
+        self.assertEqual("/boot", d1p2.primary_mount_path)
+        self.assertIsNone(d1p3.primary_mount_path)
         [dmc] = self.model.all_dm_crypts()
         self.assertEqual("btrfs", dmc.fs().fstype)
         [sv_root, sv_home] = sorted(
