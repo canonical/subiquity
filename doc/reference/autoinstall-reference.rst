@@ -606,7 +606,7 @@ By default (except on s390x), the matching disk will be partitioned using a GUID
           name: direct
           ptable: msdos
 
-When using the ``lvm`` layout, LUKS encryption can be enabled by supplying a password.
+When using the ``btrfs``, ``lvm`` or ``zfs`` layout, encryption can be enabled by supplying a password. The ``btrfs`` and ``lvm`` layouts use LUKS; the ``zfs`` layout uses native ZFS encryption with a LUKS-backed keystore.
 
 .. code-block:: yaml
 
@@ -615,6 +615,20 @@ When using the ``lvm`` layout, LUKS encryption can be enabled by supplying a pas
         layout:
           name: lvm
           password: LUKS_PASSPHRASE
+      storage:
+        layout:
+          name: btrfs
+          password: LUKS_PASSPHRASE
+      storage:
+        layout:
+          name: zfs
+          password: LUKS_PASSPHRASE
+
+When using the ``btrfs`` or ``lvm`` layout with a password, a recovery key for the LUKS device can also be requested with ``recovery-key: yes``.
+
+.. note::
+
+   Specifying ``recovery-key`` without ``password`` is an error for all layouts other than ``hybrid``.
 
 The ``btrfs`` layout creates a btrfs filesystem with ``@`` and ``@home`` subvolumes, mounted at ``/`` and ``/home``.
 
