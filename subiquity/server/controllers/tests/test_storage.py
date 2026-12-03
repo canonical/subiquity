@@ -184,6 +184,7 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
 
     def setUp(self):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.firmware_type = "UEFI"
         self.app.command_runner = mock.AsyncMock()
         self.app.prober = mock.AsyncMock()
@@ -1864,6 +1865,7 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
 class TestRunAutoinstallGuided(IsolatedAsyncioTestCase):
     def setUp(self):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.firmware_type = None
         self.app.snapdinfo = mock.Mock(spec=SnapdInfo)
         self.app.snapdapi = snapdapi.make_api_client(AsyncSnapd(get_fake_connection()))
@@ -1971,6 +1973,7 @@ class TestGuided(IsolatedAsyncioTestCase):
 
     async def _guided_setup(self, firmware_type, ptable, storage_version=None):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.firmware_type = firmware_type.value
         self.app.snapdinfo = mock.Mock(spec=SnapdInfo)
         self.controller = StorageController(self.app)
@@ -2437,6 +2440,7 @@ class TestGuided(IsolatedAsyncioTestCase):
 class TestLayout(IsolatedAsyncioTestCase):
     def setUp(self):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.firmware_type = None
         self.ctrler = StorageController(app=self.app)
 
@@ -2484,6 +2488,7 @@ class TestLayout(IsolatedAsyncioTestCase):
 class TestGuidedV2(IsolatedAsyncioTestCase):
     async def _setup(self, firmware_type, ptable, fix_bios=True, **kw):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.firmware_type = firmware_type.value
         self.app.snapdinfo = mock.Mock(spec=SnapdInfo)
         self.ctrler = StorageController(app=self.app)
@@ -3296,6 +3301,7 @@ class TestGuidedV2(IsolatedAsyncioTestCase):
 class TestManualBoot(IsolatedAsyncioTestCase):
     def _setup(self, firmware_type, ptable, **kw):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.firmware_type = firmware_type.value
         self.ctrler = StorageController(app=self.app)
         self.ctrler.calculate_suggested_install_min = mock.Mock()
@@ -3361,6 +3367,7 @@ class TestManualBoot(IsolatedAsyncioTestCase):
 class TestCoreBootInstallMethods(IsolatedAsyncioTestCase):
     def setUp(self):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.command_runner = mock.AsyncMock()
         self.app.opts.firmware_type = "UEFI"
         self.app.opts.block_probing_timeout = None
@@ -3747,6 +3754,7 @@ class TestMatchingDisks(IsolatedAsyncioTestCase):
     def setUp(self):
         firmware_type = FirmwareType.UEFI
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.firmware_type = firmware_type.value
         self.ctrler = StorageController(app=self.app)
         self.ctrler.model = make_model(firmware_type)
@@ -3786,6 +3794,7 @@ class TestMatchingDisks(IsolatedAsyncioTestCase):
 class TestResetPartitionLookAhead(IsolatedAsyncioTestCase):
     def setUp(self):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.firmware_type = None
         self.ctrler = StorageController(app=self.app)
 
@@ -3869,6 +3878,7 @@ class TestGuidedChoiceValidation(IsolatedAsyncioTestCase):
 class TestCalculateEntropy(IsolatedAsyncioTestCase):
     def setUp(self):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.firmware_type = None
         self.ctrler = StorageController(app=self.app)
         self.ctrler._info = mock.Mock()
