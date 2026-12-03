@@ -501,7 +501,7 @@ class StorageController(SubiquityController, StorageManipulator):
         proxy = getattr(self.app.controllers, "Proxy", None)
         if proxy is None:
             return None
-        task = proxy.proxy_set_task()
+        task = proxy.proxy_set_task
         if isinstance(task, asyncio.Task):
             return task
         return None

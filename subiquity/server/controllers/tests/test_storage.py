@@ -3980,6 +3980,7 @@ class TestSystemsProbeOrdering(IsolatedAsyncioTestCase):
         class Proxy:
             _set_task = None
 
+            @property
             def proxy_set_task(self):
                 return self._set_task
 
