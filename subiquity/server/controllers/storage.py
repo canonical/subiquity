@@ -399,6 +399,8 @@ class StorageController(SubiquityController, StorageManipulator):
         # Identity of the proxy-restart task the current probe was started
         # for. None means the probe was started with no restart pending.
         self._examine_for_restart = None
+        # A new source means the saved systems result is for a different
+        # catalog entry.
         self._source_configured_count = 0
         self._examined_source_count = -1
         self.supports_resilient_boot = False
@@ -510,8 +512,6 @@ class StorageController(SubiquityController, StorageManipulator):
         return self._source_configured_count > 0
 
     def _on_source_configured(self):
-        # A new source means the saved systems result is for a different
-        # catalog entry.
         self._source_configured_count += 1
 
     def _probe_matches(self, restart):
