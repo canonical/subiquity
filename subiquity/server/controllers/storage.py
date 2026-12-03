@@ -272,6 +272,19 @@ class VariationInfo:
             return []
         return self.system.available_optional.components.get(kernels[0].name, [])
 
+    @property
+    def required_kernel_components(self) -> List[str]:
+        if not self.system:
+            return []
+        kernels = self.system.model.snaps_of_type(snapdtypes.ModelSnapType.KERNEL)
+        if len(kernels) != 1:
+            return []
+        return [
+            name
+            for name, component in (kernels[0].components or {}).items()
+            if component.presence == snapdtypes.PresenceValue.REQUIRED
+        ]
+
     def is_core_boot_classic(self) -> bool:
         return self.label is not None
 
@@ -612,7 +625,9 @@ class StorageController(SubiquityController, StorageManipulator):
         search_drivers = self.app.base_model.source.search_drivers
         if search_drivers is not SEARCH_DRIVERS_AUTOINSTALL_DEFAULT and search_drivers:
             has_nvidia_component = False
-            for component_name in info.available_kernel_components:
+            for component_name in (
+                info.available_kernel_components + info.required_kernel_components
+            ):
                 if "nvidia" in component_name:
                     has_nvidia_component = True
             if not has_nvidia_component:
@@ -2242,7 +2257,7 @@ class StorageController(SubiquityController, StorageManipulator):
         else:
             try:
                 # We pick the first one ...
-                error = next(iter(disallowed_errors))
+                error = next(iter(disallowed_errors or []))
             except StopIteration:
                 pass
             else:
