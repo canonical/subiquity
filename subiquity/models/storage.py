@@ -636,22 +636,19 @@ class _Formattable(ABC):
 
     @property
     def mount_paths(self) -> List[str]:
+        """Mount paths, shallowest first."""
         if not self._fs:
             return []
-        return sorted(m.path for m in self._fs.mounts())
+        return sorted(
+            (m.path for m in self._fs.mounts()),
+            key=lambda path: (path.count("/"), path),
+        )
 
     @property
     def primary_mount_path(self) -> Optional[str]:
-        """The one mount path to show where only a single value fits.
-
-        A filesystem with subvolumes can have several mounts; report "/" if
-        it is one of them, else the first path in sorted order.  Use
-        mount_paths when every mount matters.
-        """
+        """The shallowest mount path, for where only one value fits."""
         paths = self.mount_paths
-        if not paths:
-            return None
-        return "/" if "/" in paths else paths[0]
+        return paths[0] if paths else None
 
     @property
     @abstractmethod
@@ -2589,7 +2586,7 @@ class StorageModel:
             return self._one(type="disk", grub_device=True) is None
         elif self.firmware_type == FirmwareType.UEFI:
             for esp in self._all(type="partition", grub_device=True):
-                if esp.fs() and "/boot/efi" in esp.mount_paths:
+                if "/boot/efi" in esp.mount_paths:
                     return False
             return True
         elif self.firmware_type == FirmwareType.PREP:
