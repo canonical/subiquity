@@ -399,8 +399,7 @@ class StorageController(SubiquityController, StorageManipulator):
         # Identity of the proxy-restart task the current probe was started
         # for. None means the probe was started with no restart pending.
         self._examine_for_restart = None
-        self._source_known = False
-        self._source_count = 0
+        self._source_configured_count = 0
         self._examined_source_count = -1
         self.supports_resilient_boot = False
         self.app.hub.subscribe(
@@ -506,28 +505,31 @@ class StorageController(SubiquityController, StorageManipulator):
             return task
         return None
 
+    @property
+    def source_known(self):
+        return self._source_configured_count > 0
+
     def _on_source_configured(self):
-        self._source_known = True
         # A new source means the saved systems result is for a different
         # catalog entry.
-        self._source_count += 1
+        self._source_configured_count += 1
 
     def _probe_matches(self, restart):
         return (
             self._examine_systems_task.task is not None
             and self._examine_for_restart is restart
-            and self._examined_source_count == self._source_count
+            and self._examined_source_count == self._source_configured_count
         )
 
     def _start_systems_probe_for(self, restart):
         if self._probe_matches(restart):
             return
         self._examine_for_restart = restart
-        self._examined_source_count = self._source_count
+        self._examined_source_count = self._source_configured_count
         self._examine_systems_task.start_sync()
 
     def _maybe_start_systems_probe(self):
-        if not self._source_known:
+        if not self.source_known:
             return
         restart = self._proxy_restart_task()
         if restart is not None and not restart.done():

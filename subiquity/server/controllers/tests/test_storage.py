@@ -2508,7 +2508,7 @@ class TestGuidedV2(IsolatedAsyncioTestCase):
         self.ctrler._probe_task.task = mock.Mock()
         self.ctrler._probe_firmware_task.task = mock.Mock()
         self.ctrler._examine_systems_task.task = mock.Mock()
-        self.ctrler._examined_source_count = self.ctrler._source_count
+        self.ctrler._examined_source_count = self.ctrler._source_configured_count
         if firmware_type == FirmwareType.BIOS and ptable != "msdos" and fix_bios:
             make_partition(
                 self.model,
@@ -3305,7 +3305,7 @@ class TestManualBoot(IsolatedAsyncioTestCase):
         self.ctrler._probe_task.task = mock.Mock()
         self.ctrler._probe_firmware_task.task = mock.Mock()
         self.ctrler._examine_systems_task.task = mock.Mock()
-        self.ctrler._examined_source_count = self.ctrler._source_count
+        self.ctrler._examined_source_count = self.ctrler._source_configured_count
 
     @parameterized.expand(firmware_types_and_ptables)
     async def test_get_boot_disks_only(self, firmware_type, ptable):
