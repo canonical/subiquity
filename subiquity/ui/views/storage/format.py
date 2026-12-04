@@ -187,15 +187,11 @@ def initial_data_for_fs(fs):
         if fs.preserve:
             r["fstype"] = None
             if fs.fstype == "swap":
-                r["use_swap"] = fs.mount() is not None
+                r["use_swap"] = fs.is_mounted()
         else:
             r["fstype"] = fs.fstype
         if fs._m.is_mounted_filesystem(fs.fstype):
-            mount = fs.mount()
-            if mount is not None:
-                r["mount"] = mount.path
-            else:
-                r["mount"] = None
+            r["mount"] = fs.volume.primary_mount_path
     return r
 
 
