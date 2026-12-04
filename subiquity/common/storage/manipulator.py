@@ -29,10 +29,12 @@ from subiquity.common.storage.spec import (
 from subiquity.common.types.storage import FirmwareType
 from subiquity.models.storage import (
     LVM_CHUNK_SIZE,
+    Filesystem,
     LVM_LogicalVolume,
     LVM_VolGroup,
     Partition,
     Raid,
+    RecoveryKeyHandler,
     ZPool,
     align_up,
 )
@@ -59,7 +61,7 @@ class StorageManipulator:
     def create_mount(self, fs, spec: FileSystemSpec):
         if spec.get("mount") is None:
             return
-        mount = self.model.add_mount(fs, spec["mount"])
+        mount = self.model.add_mount(fs, spec["mount"], options=spec.get("options"))
         if self.model.needs_bootloader_partition():
             vol = fs.volume
             if vol.type == "partition" and boot.can_be_boot_device(vol.device):
@@ -70,6 +72,12 @@ class StorageManipulator:
         if mount is None:
             return
         self.model.remove_mount(mount)
+
+    def create_mounted_subvolume(self, fs: Filesystem, name: str, spec: FileSystemSpec):
+        """Create a subvolume on fs and mount it according to spec."""
+        subvolume = self.model.add_subvolume(fs, name)
+        self.create_mount(fs, spec)
+        return subvolume
 
     def create_filesystem(self, volume, spec: FileSystemSpec):
         if spec.get("fstype") is None:
@@ -109,7 +117,11 @@ class StorageManipulator:
     def delete_filesystem(self, fs):
         if fs is None:
             return
-        self.delete_mount(fs.mount())
+        for sv in list(fs._subvolumes):
+            self.model.remove_subvolume(sv)
+        # fs.mount() only knows about one of possibly several mounts
+        for mount in [m for m in self.model._all(type="mount") if m.device is fs]:
+            self.delete_mount(mount)
         self.model.remove_filesystem(fs)
 
     delete_format = delete_filesystem
@@ -167,18 +179,34 @@ class StorageManipulator:
             d.wipe = "superblock"
         self.model.remove_raid(raid)
 
+    def maybe_wrap_in_luks(
+        self,
+        device,
+        *,
+        passphrase: Optional[str] = None,
+        recovery_key: Optional[RecoveryKeyHandler] = None,
+    ):
+        """Wrap the device in a LUKS device if a passphrase is supplied.
+
+        Otherwise, return the device unchanged.
+        """
+        if passphrase:
+            device = self.model.add_dm_crypt(
+                device,
+                key=passphrase,
+                recovery_key=recovery_key,
+            )
+        return device
+
     def create_volgroup(self, spec: VolGroupSpec):
         devices = set()
-        key = spec.get("passphrase")
-
         for device in spec["devices"]:
             self.clear(device)
-            if key:
-                device = self.model.add_dm_crypt(
-                    device,
-                    key=key,
-                    recovery_key=spec.get("recovery-key"),
-                )
+            device = self.maybe_wrap_in_luks(
+                device,
+                passphrase=spec.get("passphrase"),
+                recovery_key=spec.get("recovery-key"),
+            )
             devices.add(device)
         return self.model.add_volgroup(name=spec["name"], devices=devices)
 
@@ -412,7 +440,6 @@ class StorageManipulator:
 
     def volgroup_handler(self, existing: LVM_VolGroup | None, spec: VolGroupSpec):
         if existing is not None:
-            key = spec.get("passphrase")
             for d in existing.devices:
                 if d.type == "dm_crypt":
                     self.model.remove_dm_crypt(d)
@@ -421,12 +448,11 @@ class StorageManipulator:
             devices = set()
             for d in spec["devices"]:
                 self.clear(d)
-                if key:
-                    d = self.model.add_dm_crypt(
-                        d,
-                        key=key,
-                        recovery_key=spec.get("recovery-key"),
-                    )
+                d = self.maybe_wrap_in_luks(
+                    d,
+                    passphrase=spec.get("passphrase"),
+                    recovery_key=spec.get("recovery-key"),
+                )
                 d._constructed_device = existing
                 devices.add(d)
             existing.name = spec["name"]

@@ -108,7 +108,14 @@ class InstallController(SubiquityController):
         return os.path.join(self.model.target, *path)
 
     def log_event(self, event):
-        self.tb_extractor.feed(event["MESSAGE"])
+        # Not all journal entries have a MESSAGE field. Also, python-systemd
+        # leaves the value as bytes if it is not valid UTF-8.
+        message = event.get("MESSAGE")
+        if message is None:
+            return
+        if isinstance(message, bytes):
+            message = message.decode("utf-8", errors="backslashreplace")
+        self.tb_extractor.feed(message)
 
     def write_config(self, config_file: Path, config: Any) -> None:
         """Create a YAML file that represents the curtin install configuration
@@ -518,7 +525,6 @@ class InstallController(SubiquityController):
             for line in fp:
                 words = shlex.split(line)
                 if words and words[0] == "linux" and "---" in words:
-                    index = words.index("---")
                     words = [
                         word
                         for word in words
@@ -526,7 +532,12 @@ class InstallController(SubiquityController):
                             word.startswith("uuid=") or word.startswith("rp-partuuid=")
                         )
                     ]
-                    words[index - 1 : index - 1] = [
+                    # Insert the new arguments immediately before "---", so
+                    # they always follow the kernel path, even when "---" is
+                    # its only argument. The index is
+                    # computed after removing any previous values.
+                    index = words.index("---")
+                    words[index:index] = [
                         "uuid=" + new_casper_uuid,
                         "rp-partuuid=" + rp_uuid,
                     ]

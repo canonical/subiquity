@@ -100,6 +100,7 @@ from subiquity.server.snapd.core_boot_installer import CoreBootInstaller
 from subiquity.server.snapd.info import SnapdInfo
 from subiquity.server.snapd.system_getter import SystemGetter
 from subiquity.server.snapd.types import VolumesAuth, VolumesAuthMode
+from subiquity.server.types import InstallerChannels
 from subiquitycore.snapd import AsyncSnapd, SnapdConnection, get_fake_connection
 from subiquitycore.tests.mocks import make_app
 from subiquitycore.tests.parameterized import parameterized
@@ -118,6 +119,8 @@ default_capabilities = [
     GuidedCapability.LVM_LUKS,
     GuidedCapability.ZFS,
     GuidedCapability.ZFS_LUKS_KEYSTORE,
+    GuidedCapability.BTRFS,
+    GuidedCapability.BTRFS_LUKS,
 ]
 
 # GPT type UUID for a Linux filesystem data partition (curtin flag "linux").
@@ -182,6 +185,7 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
 
     def setUp(self):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.firmware_type = "UEFI"
         self.app.command_runner = mock.AsyncMock()
         self.app.prober = mock.AsyncMock()
@@ -290,6 +294,8 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
             GuidedCapability.LVM_LUKS,
             GuidedCapability.ZFS,
             GuidedCapability.ZFS_LUKS_KEYSTORE,
+            GuidedCapability.BTRFS,
+            GuidedCapability.BTRFS_LUKS,
         }
 
         with mock.patch.object(
@@ -325,8 +331,9 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
         v.capability_info.disallow_all(GuidedDisallowedCapabilityReason.TOO_SMALL)
 
         with mock.patch.object(self.ctrler, "find_variations", return_value=iter([v])):
-            errors = self.ctrler._find_disallowed_errors(GuidedCapability.DD)
+            var, errors = self.ctrler._find_disallowed_errors(GuidedCapability.DD)
 
+        self.assertEqual(v, var)
         self.assertIsNone(errors)
 
     def test_find_disallowed_errors__core_boot(self):
@@ -346,10 +353,11 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
         )
 
         with mock.patch.object(self.ctrler, "find_variations", return_value=iter([v])):
-            errors = self.ctrler._find_disallowed_errors(
+            var, errors = self.ctrler._find_disallowed_errors(
                 GuidedCapability.CORE_BOOT_ENCRYPTED
             )
 
+        self.assertEqual(v, var)
         self.assertIs(core_boot_errors, errors)
 
     def test_find_disallowed_errors__core_boot_compatible(self):
@@ -369,10 +377,11 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
         )
 
         with mock.patch.object(self.ctrler, "find_variations", return_value=iter([v])):
-            errors = self.ctrler._find_disallowed_errors(
+            var, errors = self.ctrler._find_disallowed_errors(
                 GuidedCapability.CORE_BOOT_ENCRYPTED
             )
 
+        self.assertEqual(v, var)
         self.assertIs(core_boot_errors, errors)
 
     def test_find_disallowed_errors__allowed(self):
@@ -639,7 +648,7 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
         p_find_disallowed = mock.patch.object(
             self.ctrler,
             "_find_disallowed_errors",
-            return_value=errors,
+            return_value=(VariationInfo(name="foo", label="my-label"), errors),
         )
         p_fix_action = mock.patch.object(self.ctrler, "execute_fix_action")
 
@@ -655,7 +664,8 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
                     CoreBootFixActionWithArgs(
                         type=CoreBootFixAction.PROCEED,
                         args=CoreBootFixActionArgs(error_kinds=[error_kind]),
-                    )
+                    ),
+                    system_label="my-label",
                 )
             else:
                 with self.assertRaisesRegex(AutoinstallError, not_avail_regex):
@@ -1857,6 +1867,7 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
 class TestRunAutoinstallGuided(IsolatedAsyncioTestCase):
     def setUp(self):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.firmware_type = None
         self.app.snapdinfo = mock.Mock(spec=SnapdInfo)
         self.app.snapdapi = snapdapi.make_api_client(AsyncSnapd(get_fake_connection()))
@@ -1964,6 +1975,7 @@ class TestGuided(IsolatedAsyncioTestCase):
 
     async def _guided_setup(self, firmware_type, ptable, storage_version=None):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.firmware_type = firmware_type.value
         self.app.snapdinfo = mock.Mock(spec=SnapdInfo)
         self.controller = StorageController(self.app)
@@ -2121,6 +2133,156 @@ class TestGuided(IsolatedAsyncioTestCase):
         self.assertFalse(d1p1.preserve)
         self.assertFalse(d1p2.preserve)
         self.assertIsNone(gaps.largest_gap(self.d1))
+
+    @parameterized.expand(boot_expectations)
+    async def test_guided_btrfs(self, firmware_type, ptable, p1mnt):
+        await self._guided_setup(firmware_type, ptable)
+        target = GuidedStorageTargetReformat(
+            disk_id=self.d1.id, allowed=default_capabilities
+        )
+        await self.controller.guided(
+            GuidedChoiceV2(target=target, capability=GuidedCapability.BTRFS)
+        )
+        [d1p1, d1p2, d1p3] = self.d1.partitions()
+        self.assertEqual(p1mnt, d1p1.mount)
+        self.assertEqual("/boot", d1p2.mount)
+        self.assertEqual("ext4", d1p2.fs().fstype)
+        self.assertEqual("/", d1p3.mount)
+        self.assertFalse(d1p1.preserve)
+        self.assertFalse(d1p2.preserve)
+        self.assertFalse(d1p3.preserve)
+        self.assertEqual("btrfs", d1p3.fs().fstype)
+        [sv_root, sv_home] = sorted(
+            self.model._all(type="subvolume"), key=lambda sv: sv.name
+        )
+        self.assertEqual("@", sv_root.name)
+        self.assertEqual("@home", sv_home.name)
+        self.assertEqual(d1p3.fs(), sv_root.volume)
+        self.assertEqual(d1p3.fs(), sv_home.volume)
+        root_mount = self.model._mount_for_path("/")
+        home_mount = self.model._mount_for_path("/home")
+        self.assertEqual("subvol=@", root_mount.options)
+        self.assertEqual("subvol=@home", home_mount.options)
+        self.assertEqual(d1p3.fs(), root_mount.device)
+        self.assertEqual(d1p3.fs(), home_mount.device)
+        self.assertIsNone(gaps.largest_gap(self.d1))
+
+    @parameterized.expand(boot_expectations)
+    async def test_guided_btrfs_luks(self, firmware_type, ptable, p1mnt):
+        await self._guided_setup(firmware_type, ptable)
+        target = GuidedStorageTargetReformat(
+            disk_id=self.d1.id, allowed=default_capabilities
+        )
+        await self.controller.guided(
+            GuidedChoiceV2(
+                target=target,
+                capability=GuidedCapability.BTRFS_LUKS,
+                password="passw0rd",
+            )
+        )
+        [d1p1, d1p2, d1p3] = self.d1.partitions()
+        self.assertEqual(p1mnt, d1p1.mount)
+        self.assertEqual("/boot", d1p2.mount)
+        self.assertEqual("ext4", d1p2.fs().fstype)
+        self.assertIsNone(d1p3.mount)
+        self.assertIsNone(d1p3.fs())
+        self.assertFalse(d1p1.preserve)
+        self.assertFalse(d1p2.preserve)
+        self.assertFalse(d1p3.preserve)
+        [dmc] = self.model.all_dm_crypts()
+        self.assertEqual(d1p3, dmc.volume)
+        self.assertEqual("passw0rd", dmc.key)
+        fs = dmc.fs()
+        self.assertEqual("btrfs", fs.fstype)
+        [sv_root, sv_home] = sorted(
+            self.model._all(type="subvolume"), key=lambda sv: sv.name
+        )
+        self.assertEqual("@", sv_root.name)
+        self.assertEqual("@home", sv_home.name)
+        self.assertEqual(fs, sv_root.volume)
+        self.assertEqual(fs, sv_home.volume)
+        root_mount = self.model._mount_for_path("/")
+        home_mount = self.model._mount_for_path("/home")
+        self.assertEqual("subvol=@", root_mount.options)
+        self.assertEqual("subvol=@home", home_mount.options)
+        self.assertEqual(fs, root_mount.device)
+        self.assertEqual(fs, home_mount.device)
+        self.assertIsNone(gaps.largest_gap(self.d1))
+
+    async def test_autoinstall_guided_btrfs(self):
+        await self._guided_setup(FirmwareType.UEFI, "gpt")
+        await self.controller.run_autoinstall_guided({"name": "btrfs"})
+        [d1p1, d1p2, d1p3] = self.d1.partitions()
+        self.assertEqual("/boot/efi", d1p1.mount)
+        self.assertEqual("/boot", d1p2.mount)
+        self.assertEqual("/", d1p3.mount)
+        self.assertEqual("btrfs", d1p3.fs().fstype)
+        [sv_root, sv_home] = sorted(
+            self.model._all(type="subvolume"), key=lambda sv: sv.name
+        )
+        self.assertEqual("@", sv_root.name)
+        self.assertEqual("@home", sv_home.name)
+        root_mount = self.model._mount_for_path("/")
+        home_mount = self.model._mount_for_path("/home")
+        self.assertEqual("subvol=@", root_mount.options)
+        self.assertEqual("subvol=@home", home_mount.options)
+
+    async def test_autoinstall_guided_btrfs_luks(self):
+        await self._guided_setup(FirmwareType.UEFI, "gpt")
+        await self.controller.run_autoinstall_guided(
+            {"name": "btrfs", "password": "passw0rd"}
+        )
+        [d1p1, d1p2, d1p3] = self.d1.partitions()
+        self.assertEqual("/boot/efi", d1p1.mount)
+        self.assertEqual("/boot", d1p2.mount)
+        self.assertIsNone(d1p3.mount)
+        [dmc] = self.model.all_dm_crypts()
+        self.assertEqual("btrfs", dmc.fs().fstype)
+        [sv_root, sv_home] = sorted(
+            self.model._all(type="subvolume"), key=lambda sv: sv.name
+        )
+        self.assertEqual("@", sv_root.name)
+        self.assertEqual("@home", sv_home.name)
+        root_mount = self.model._mount_for_path("/")
+        home_mount = self.model._mount_for_path("/home")
+        self.assertEqual("subvol=@", root_mount.options)
+        self.assertEqual("subvol=@home", home_mount.options)
+
+    @parameterized.expand(
+        (
+            ("lvm", None, GuidedCapability.LVM),
+            ("lvm", "passw0rd", GuidedCapability.LVM_LUKS),
+            ("zfs", None, GuidedCapability.ZFS),
+            ("zfs", "passw0rd", GuidedCapability.ZFS_LUKS_KEYSTORE),
+            ("btrfs", None, GuidedCapability.BTRFS),
+            ("btrfs", "passw0rd", GuidedCapability.BTRFS_LUKS),
+        )
+    )
+    async def test_autoinstall_guided_capability(self, name, password, capability):
+        await self._guided_setup(FirmwareType.UEFI, "gpt")
+        self.controller.guided = mock.AsyncMock()
+        layout = {"name": name}
+        if password is not None:
+            layout["password"] = password
+        await self.controller.run_autoinstall_guided(layout)
+        guided_choice = self.controller.guided.call_args.args[0]
+        self.assertEqual(capability, guided_choice.capability)
+
+    @parameterized.expand((("lvm",), ("zfs",), ("btrfs",), ("direct",), ("dd",)))
+    async def test_autoinstall_guided_recovery_key_without_password(self, name):
+        await self._guided_setup(FirmwareType.UEFI, "gpt")
+        with self.assertRaisesRegex(Exception, "recovery_key can only be used"):
+            await self.controller.run_autoinstall_guided(
+                {"name": name, "recovery-key": True}
+            )
+
+    async def test_autoinstall_guided_btrfs_luks_recovery_key(self):
+        await self._guided_setup(FirmwareType.UEFI, "gpt")
+        await self.controller.run_autoinstall_guided(
+            {"name": "btrfs", "password": "passw0rd", "recovery-key": True}
+        )
+        [dmc] = self.model.all_dm_crypts()
+        self.assertIsNotNone(dmc.recovery_key)
 
     @parameterized.expand(
         [
@@ -2379,6 +2541,7 @@ class TestGuided(IsolatedAsyncioTestCase):
 class TestLayout(IsolatedAsyncioTestCase):
     def setUp(self):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.firmware_type = None
         self.ctrler = StorageController(app=self.app)
 
@@ -2426,6 +2589,7 @@ class TestLayout(IsolatedAsyncioTestCase):
 class TestGuidedV2(IsolatedAsyncioTestCase):
     async def _setup(self, firmware_type, ptable, fix_bios=True, **kw):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.firmware_type = firmware_type.value
         self.app.snapdinfo = mock.Mock(spec=SnapdInfo)
         self.ctrler = StorageController(app=self.app)
@@ -2450,6 +2614,7 @@ class TestGuidedV2(IsolatedAsyncioTestCase):
         self.ctrler._probe_task.task = mock.Mock()
         self.ctrler._probe_firmware_task.task = mock.Mock()
         self.ctrler._examine_systems_task.task = mock.Mock()
+        self.ctrler._examined_source_count = self.ctrler._source_configured_count
         if firmware_type == FirmwareType.BIOS and ptable != "msdos" and fix_bios:
             make_partition(
                 self.model,
@@ -3237,6 +3402,7 @@ class TestGuidedV2(IsolatedAsyncioTestCase):
 class TestManualBoot(IsolatedAsyncioTestCase):
     def _setup(self, firmware_type, ptable, **kw):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.firmware_type = firmware_type.value
         self.ctrler = StorageController(app=self.app)
         self.ctrler.calculate_suggested_install_min = mock.Mock()
@@ -3246,6 +3412,7 @@ class TestManualBoot(IsolatedAsyncioTestCase):
         self.ctrler._probe_task.task = mock.Mock()
         self.ctrler._probe_firmware_task.task = mock.Mock()
         self.ctrler._examine_systems_task.task = mock.Mock()
+        self.ctrler._examined_source_count = self.ctrler._source_configured_count
 
     @parameterized.expand(firmware_types_and_ptables)
     async def test_get_boot_disks_only(self, firmware_type, ptable):
@@ -3301,6 +3468,7 @@ class TestManualBoot(IsolatedAsyncioTestCase):
 class TestCoreBootInstallMethods(IsolatedAsyncioTestCase):
     def setUp(self):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.command_runner = mock.AsyncMock()
         self.app.opts.firmware_type = "UEFI"
         self.app.opts.block_probing_timeout = None
@@ -3406,24 +3574,17 @@ class TestCoreBootInstallMethods(IsolatedAsyncioTestCase):
         self.assertEqual(part2.flag, None)
         self.assertEqual(part2.partition_type, arbitrary_uuid)
 
-    async def test_guided_core_boot_reuse(self):
+    async def test_guided_core_boot_no_preserve(self):
+        """Existing partitions are never preserved for TPM/FDE reformat."""
         disk = make_disk(self.ctrler.model)
-        # Add a partition that matches one in the volume structure
-        reused_part = make_partition(
+        # Add a partition at the same offset/size as the volume structure.
+        old_part = make_partition(
             self.ctrler.model,
             disk,
             offset=1 << 20,
             size=1 << 30,
             preserve=True,
             flag="linux",
-        )
-        self.ctrler.model.add_filesystem(reused_part, "ext4")
-        # And two that do not.
-        make_partition(
-            self.ctrler.model, disk, offset=2 << 30, size=1 << 30, preserve=True
-        )
-        make_partition(
-            self.ctrler.model, disk, offset=3 << 30, size=1 << 30, preserve=True
         )
         self._add_details_for_structures(
             [
@@ -3444,78 +3605,7 @@ class TestCoreBootInstallMethods(IsolatedAsyncioTestCase):
         await self.ctrler.guided_core_boot(disk, choice)
         self.assertIsNone(self.ctrler.core_boot_data.volumes_auth)
         [part] = disk.partitions()
-        self.assertEqual(reused_part, part)
-        self.assertEqual(reused_part.wipe, "superblock")
-        self.assertEqual(part.fs().fstype, "ext4")
-
-    async def test_guided_core_boot_reuse_no_format(self):
-        disk = make_disk(self.ctrler.model)
-        existing_part = make_partition(
-            self.ctrler.model,
-            disk,
-            offset=1 << 20,
-            size=1 << 30,
-            preserve=True,
-            flag="linux",
-        )
-        self._add_details_for_structures(
-            [
-                snapdtypes.VolumeStructure(
-                    type=GPT_LINUX_TYPE,
-                    offset=1 << 20,
-                    size=1 << 30,
-                    filesystem=None,
-                ),
-            ]
-        )
-        choice = GuidedChoiceV2(
-            target=GuidedStorageTargetReformat(
-                disk_id=disk.id,
-            ),
-            capability=self.capability,
-        )
-        await self.ctrler.guided_core_boot(disk, choice)
-        self.assertIsNone(self.ctrler.core_boot_data.volumes_auth)
-        [part] = disk.partitions()
-        self.assertEqual(existing_part, part)
-        self.assertEqual(existing_part.wipe, None)
-
-    async def test_guided_core_boot_reuse_wrong_type(self):
-        """LP: #2166668 - a partition at the right offset/size but with the
-        wrong type must not be preserved, or curtin fails flag verification."""
-        disk = make_disk(self.ctrler.model)
-        # Add a partition at the right offset and size, but with a
-        # partition type that does not match the volume structure. It
-        # must not be preserved, otherwise curtin would fail verifying
-        # the partition flag/type.
-        wrong_part = make_partition(
-            self.ctrler.model,
-            disk,
-            offset=1 << 20,
-            size=1 << 30,
-            preserve=True,
-            flag="bios_grub",
-        )
-        self._add_details_for_structures(
-            [
-                snapdtypes.VolumeStructure(
-                    type=GPT_LINUX_TYPE,
-                    offset=1 << 20,
-                    size=1 << 30,
-                    filesystem="ext4",
-                ),
-            ]
-        )
-        choice = GuidedChoiceV2(
-            target=GuidedStorageTargetReformat(
-                disk_id=disk.id,
-            ),
-            capability=self.capability,
-        )
-        await self.ctrler.guided_core_boot(disk, choice)
-        self.assertIsNone(self.ctrler.core_boot_data.volumes_auth)
-        [part] = disk.partitions()
-        self.assertNotEqual(wrong_part, part)
+        self.assertNotEqual(old_part, part)
         self.assertEqual(part.offset, 1 << 20)
         self.assertEqual(part.size, 1 << 30)
         self.assertEqual(part.flag, "linux")
@@ -3765,6 +3855,7 @@ class TestMatchingDisks(IsolatedAsyncioTestCase):
     def setUp(self):
         firmware_type = FirmwareType.UEFI
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.firmware_type = firmware_type.value
         self.ctrler = StorageController(app=self.app)
         self.ctrler.model = make_model(firmware_type)
@@ -3804,6 +3895,7 @@ class TestMatchingDisks(IsolatedAsyncioTestCase):
 class TestResetPartitionLookAhead(IsolatedAsyncioTestCase):
     def setUp(self):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.firmware_type = None
         self.ctrler = StorageController(app=self.app)
 
@@ -3862,6 +3954,7 @@ class TestGuidedChoiceValidation(IsolatedAsyncioTestCase):
         (
             (GuidedCapability.MANUAL, False, False),
             (GuidedCapability.LVM_LUKS, False, True),
+            (GuidedCapability.BTRFS_LUKS, False, True),
             (GuidedCapability.CORE_BOOT_ENCRYPTED, True, True),
             (GuidedCapability.CORE_BOOT_PREFER_ENCRYPTED, True, True),
         )
@@ -3887,6 +3980,7 @@ class TestGuidedChoiceValidation(IsolatedAsyncioTestCase):
 class TestCalculateEntropy(IsolatedAsyncioTestCase):
     def setUp(self):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.firmware_type = None
         self.ctrler = StorageController(app=self.app)
         self.ctrler._info = mock.Mock()
@@ -3987,3 +4081,109 @@ class TestCalculateEntropy(IsolatedAsyncioTestCase):
                 )
 
         self.assertEqual(expected_entropy, actual)
+
+
+class TestSystemsProbeOrdering(IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.app = make_app()
+        self.app.opts.firmware_type = None
+        self.probes = []
+
+        class Proxy:
+            _set_task = None
+
+            @property
+            def proxy_set_task(self):
+                return self._set_task
+
+        self.proxy = Proxy()
+        self.app.controllers.Proxy = self.proxy
+        self.ctrler = StorageController(self.app)
+
+        async def examine():
+            self.probes.append(self.ctrler._examine_for_restart)
+
+        self.ctrler._examine_systems_task.func = examine
+
+    async def _configure_source(self):
+        await self.app.hub.abroadcast((InstallerChannels.CONFIGURED, "source"))
+
+    async def test_desktop_probes_when_storage_uses_the_result(self):
+        await self._configure_source()
+        self.assertIsNone(self.ctrler._examine_systems_task.task)
+
+        await self.ctrler._ensure_systems_probed()
+        await self.ctrler._ensure_systems_probed()
+
+        self.assertEqual([None], self.probes)
+
+    async def test_source_change_reprobes_when_storage_uses_the_result(self):
+        await self._configure_source()
+        await self.ctrler._ensure_systems_probed()
+
+        await self._configure_source()
+        self.assertEqual([None], self.probes)
+
+        await self.ctrler._ensure_systems_probed()
+        await self.ctrler._ensure_systems_probed()
+
+        self.assertEqual([None, None], self.probes)
+
+    async def test_autoinstall_probes_once_after_proxy_restart(self):
+        release = asyncio.Event()
+
+        async def restart():
+            await release.wait()
+
+        self.proxy._set_task = asyncio.create_task(restart())
+        await self._configure_source()
+        self.assertIsNone(self.ctrler._examine_systems_task.task)
+
+        ensured = asyncio.create_task(self.ctrler._ensure_systems_probed())
+        await asyncio.sleep(0)
+        self.assertFalse(ensured.done())
+        self.assertEqual([], self.probes)
+
+        release.set()
+        await ensured
+        await self.ctrler._ensure_systems_probed()
+
+        self.assertEqual([self.proxy._set_task], self.probes)
+
+    async def test_server_text_probes_once_after_proxy_restart(self):
+        await self._configure_source()
+        self.assertIsNone(self.ctrler._examine_systems_task.task)
+
+        release = asyncio.Event()
+
+        async def restart():
+            await release.wait()
+
+        self.proxy._set_task = asyncio.create_task(restart())
+        ensured = asyncio.create_task(self.ctrler._ensure_systems_probed())
+        await asyncio.sleep(0)
+        self.assertFalse(ensured.done())
+        self.assertEqual([], self.probes)
+
+        release.set()
+        await ensured
+
+        self.assertEqual([self.proxy._set_task], self.probes)
+
+    async def test_guided_get_waits_out_an_in_flight_restart(self):
+        await self._configure_source()
+        self.ctrler._probe_task = mock.Mock(done=mock.Mock(return_value=True))
+        self.ctrler._probe_firmware_task = mock.Mock(done=mock.Mock(return_value=True))
+        self.ctrler._errors = {}
+
+        self.proxy._set_task = asyncio.create_task(self._hold_restart())
+        status = await self.ctrler.v2_guided_GET()
+
+        self.assertEqual(ProbeStatus.PROBING, status.status)
+        self.assertEqual([], self.probes)
+        self.proxy._set_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await self.proxy._set_task
+
+    async def _hold_restart(self):
+        await asyncio.Event().wait()

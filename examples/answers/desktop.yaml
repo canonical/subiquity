@@ -1,4 +1,8 @@
+## desktop-standard contains classic + core-boot variations.
+## Currently, the TUI can't cope with that scenario so "disable" the core-boot
+## variations by pretending the live system has no snapd/seed/systems directory.
 #source-catalog: examples/sources/desktop-standard.yaml
+#dr-config: examples/dry-run-configs/no-systems-dir.yaml
 Source:
   source: ubuntu-desktop
 Welcome:

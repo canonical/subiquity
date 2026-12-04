@@ -14,7 +14,13 @@
 
 from unittest.mock import Mock
 
-from subiquitycore.models.network import BondConfig, BondParameters, NetworkDev
+from subiquitycore.models.network import (
+    BondConfig,
+    BondParameters,
+    NetworkDev,
+    NetworkModel,
+    StaticConfig,
+)
 from subiquitycore.tests import SubiTestCase
 from subiquitycore.tests.parameterized import parameterized
 
@@ -73,6 +79,64 @@ class TestNetworkDev(SubiTestCase):
         info = nd.netdev_info()
         self.assertEqual(info.bond, bond)
 
+    def test_netdev_info_static_config(self):
+        # LP: #2041828 - the gateway and name servers should be reported so
+        # that they are shown when editing the configuration.
+        nd = NetworkDev(self.model, "testdev0", "eth")
+        nd.config = {
+            "addresses": ["10.0.1.15/24", "fd00::15/64"],
+            "routes": [
+                {"to": "default", "via": "fd00::1"},
+                {"to": "default", "via": "10.0.1.1"},
+            ],
+            "nameservers": {
+                "addresses": ["10.0.1.2", "fd00::2"],
+                "search": ["example.com"],
+            },
+        }
+        info = nd.netdev_info()
+        self.assertEqual(
+            StaticConfig(
+                addresses=["10.0.1.15/24"],
+                gateway="10.0.1.1",
+                nameservers=["10.0.1.2", "fd00::2"],
+                searchdomains=["example.com"],
+            ),
+            info.static4,
+        )
+        self.assertEqual(
+            StaticConfig(
+                addresses=["fd00::15/64"],
+                gateway="fd00::1",
+                nameservers=["10.0.1.2", "fd00::2"],
+                searchdomains=["example.com"],
+            ),
+            info.static6,
+        )
+
+    def test_default_gateway(self):
+        nd = NetworkDev(self.model, "testdev0", "eth")
+        nd.config = {
+            "routes": [
+                {"to": "10.0.2.0/24", "via": "10.0.1.254"},
+                {"to": "0.0.0.0/0", "via": "10.0.1.1"},
+            ],
+        }
+        self.assertEqual("10.0.1.1", nd.default_gateway(4))
+        self.assertIsNone(nd.default_gateway(6))
+
+    def test_default_gateway__deprecated_keys(self):
+        nd = NetworkDev(self.model, "testdev0", "eth")
+        nd.config = {"gateway4": "10.0.1.1", "gateway6": "fd00::1"}
+        self.assertEqual("10.0.1.1", nd.default_gateway(4))
+        self.assertEqual("fd00::1", nd.default_gateway(6))
+
+    def test_default_gateway__no_config(self):
+        nd = NetworkDev(self.model, "testdev0", "eth")
+        nd.config = None
+        self.assertIsNone(nd.default_gateway(4))
+        self.assertIsNone(nd.default_gateway(6))
+
     def test_remove_ip_network__no_nameserver(self):
         """Test remove nameservers when no static addresses remain."""
         nd = NetworkDev(self.model, "testdev0", "eth")
@@ -105,6 +169,23 @@ class TestNetworkDev(SubiTestCase):
         net_dev.remove_ip_networks_for_version(4)
         net_dev.remove_ip_networks_for_version(6)
         self.assertEqual(net_dev.config, {})
+
+
+class TestNewVlan(SubiTestCase):
+    def setUp(self):
+        self.model = NetworkModel("subiquity")
+
+    def test_default_name(self):
+        dev = self.model.new_vlan("eth0", 100)
+        self.assertEqual("eth0.100", dev.name)
+        self.assertEqual({"link": "eth0", "id": 100}, dev.config)
+        self.assertIs(dev, self.model.get_netdev_by_name("eth0.100"))
+
+    def test_custom_name(self):
+        dev = self.model.new_vlan("enp175s0f0np0", 1606, "vlan1606")
+        self.assertEqual("vlan1606", dev.name)
+        self.assertEqual({"link": "enp175s0f0np0", "id": 1606}, dev.config)
+        self.assertIs(dev, self.model.get_netdev_by_name("vlan1606"))
 
 
 class TestBondConfig(SubiTestCase):

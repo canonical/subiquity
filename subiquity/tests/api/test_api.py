@@ -652,8 +652,6 @@ class TestCore(TestAPI):
                 "2",
                 "--source-catalog",
                 "examples/sources/install-canary.yaml",
-                "--dry-run-config",
-                "examples/dry-run-configs/tpm.yaml",
             ],
         )
         async with start_server(cfg, **kw) as inst:
@@ -701,8 +699,6 @@ class TestCore(TestAPI):
                 "2",
                 "--source-catalog",
                 "examples/sources/desktop.yaml",
-                "--dry-run-config",
-                "examples/dry-run-configs/tpm.yaml",
                 "--experimental-use-gap-tpm-fde",
             ],
         }
@@ -742,8 +738,6 @@ class TestCore(TestAPI):
                 "2",
                 "--source-catalog",
                 "examples/sources/install-canary.yaml",
-                "--dry-run-config",
-                "examples/dry-run-configs/tpm.yaml",
                 "--no-enhanced-secureboot",
             ],
         )
@@ -770,8 +764,6 @@ class TestCore(TestAPI):
                 "2",
                 "--source-catalog",
                 "examples/sources/install-canary.yaml",
-                "--dry-run-config",
-                "examples/dry-run-configs/tpm.yaml",
             ],
         )
         async with start_server(cfg, **kw) as inst:
@@ -796,8 +788,6 @@ class TestCore(TestAPI):
                 "2",
                 "--source-catalog",
                 "examples/sources/tpm.yaml",
-                "--dry-run-config",
-                "examples/dry-run-configs/tpm.yaml",
             ],
         )
         async with start_server(cfg, **kw) as inst:
@@ -846,8 +836,6 @@ class TestCore(TestAPI):
                 "2",
                 "--source-catalog",
                 "examples/sources/tpm.yaml",
-                "--dry-run-config",
-                "examples/dry-run-configs/tpm.yaml",
             ],
         )
         async with start_server(cfg, **kw) as inst:
@@ -887,8 +875,6 @@ class TestCore(TestAPI):
                 "2",
                 "--source-catalog",
                 "examples/sources/tpm.yaml",
-                "--dry-run-config",
-                "examples/dry-run-configs/tpm.yaml",
             ],
         )
         async with start_server(cfg, **kw) as inst:
@@ -2623,6 +2609,19 @@ class TestNetwork(TestAPI):
             ethernets = conf_data["network"]["ethernets"]
             self.assertIn("ens4", ethernets)
 
+    @timeout()
+    async def test_add_vlan(self):
+        cfg = "examples/machines/two-nics-one-up-one-down.json"
+        async with start_server(cfg) as inst:
+            await inst.request("PUT", "/network/vlan", dev_name="ens3", vlan_id=100)
+            await inst.request(
+                "PUT", "/network/vlan", dev_name="ens3", vlan_id=200, name="myvlan"
+            )
+            resp = await inst.get("/network")
+            devs = {dev["name"]: dev for dev in resp["devices"]}
+            self.assertEqual({"id": 100, "link": "ens3"}, devs["ens3.100"]["vlan"])
+            self.assertEqual({"id": 200, "link": "ens3"}, devs["myvlan"]["vlan"])
+
 
 class TestServerVariantSupport(TestAPI):
     @parameterized.expand(
@@ -2841,6 +2840,74 @@ class TestLabels(TestAPI):
                         "preserve": False,
                         "wipe": None,
                         "effective_format": "zfs",
+                        "effective_mount": "/",
+                        "effectively_encrypted": True,
+                    },
+                ),
+            ),
+            (
+                "BTRFS",
+                None,
+                (
+                    {
+                        "number": 1,
+                        "boot": True,
+                        "grub_device": True,
+                        "preserve": False,
+                        "wipe": "superblock",
+                        "format": "fat32",
+                        "mount": "/boot/efi",
+                        "effectively_encrypted": False,
+                    },
+                    {
+                        "number": 2,
+                        "boot": False,
+                        "grub_device": None,
+                        "preserve": False,
+                        "wipe": "superblock",
+                        "format": "ext4",
+                        "mount": "/boot",
+                        "effectively_encrypted": False,
+                    },
+                    {
+                        "number": 3,
+                        "preserve": False,
+                        "wipe": "superblock",
+                        "format": "btrfs",
+                        "mount": "/",
+                        "effectively_encrypted": False,
+                    },
+                ),
+            ),
+            (
+                "BTRFS_LUKS",
+                "passw0rd",
+                (
+                    {
+                        "number": 1,
+                        "boot": True,
+                        "grub_device": True,
+                        "preserve": False,
+                        "wipe": "superblock",
+                        "format": "fat32",
+                        "mount": "/boot/efi",
+                        "effectively_encrypted": False,
+                    },
+                    {
+                        "number": 2,
+                        "boot": False,
+                        "grub_device": None,
+                        "preserve": False,
+                        "wipe": "superblock",
+                        "format": "ext4",
+                        "mount": "/boot",
+                        "effectively_encrypted": False,
+                    },
+                    {
+                        "number": 3,
+                        "preserve": False,
+                        "wipe": None,
+                        "effective_format": "btrfs",
                         "effective_mount": "/",
                         "effectively_encrypted": True,
                     },

@@ -14,6 +14,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import contextlib
+import pathlib
 import unittest
 from unittest import mock
 
@@ -22,7 +23,8 @@ import attr
 from subiquity.common.storage import boot, gaps, sizes
 from subiquity.common.storage.actions import DeviceAction
 from subiquity.common.storage.manipulator import StorageManipulator
-from subiquity.models.storage import FirmwareType, MiB, Partition
+from subiquity.common.storage.spec import FileSystemSpec
+from subiquity.models.storage import FirmwareType, MiB, Partition, RecoveryKeyHandler
 from subiquity.models.tests.test_storage import (
     make_disk,
     make_filesystem,
@@ -82,6 +84,32 @@ class TestStorageManipulator(unittest.TestCase):
         }
         vg = manipulator.create_volgroup(spec)
         manipulator.delete_volgroup(vg)
+        dm_crypts = [a for a in manipulator.model._actions if a.type == "dm_crypt"]
+        self.assertEqual(dm_crypts, [])
+
+    def test_maybe_wrap_in_luks(self):
+        manipulator, disk = make_manipulator_and_disk()
+        device = manipulator.maybe_wrap_in_luks(disk, passphrase="passw0rd")
+        self.assertEqual(device.type, "dm_crypt")
+        self.assertEqual(device.key, "passw0rd")
+        self.assertEqual(device.volume, disk)
+        self.assertIsNone(device.recovery_key)
+
+    def test_maybe_wrap_in_luks_recovery_key(self):
+        manipulator, disk = make_manipulator_and_disk()
+        recovery_key = RecoveryKeyHandler(
+            live_location=pathlib.Path("/run/recovery-key.txt"),
+            backup_location=pathlib.Path("/var/log/installer/recovery-key.txt"),
+        )
+        device = manipulator.maybe_wrap_in_luks(
+            disk, passphrase="passw0rd", recovery_key=recovery_key
+        )
+        self.assertEqual(device.recovery_key, recovery_key)
+
+    def test_maybe_wrap_in_luks_no_passphrase(self):
+        manipulator, disk = make_manipulator_and_disk()
+        device = manipulator.maybe_wrap_in_luks(disk)
+        self.assertEqual(device, disk)
         dm_crypts = [a for a in manipulator.model._actions if a.type == "dm_crypt"]
         self.assertEqual(dm_crypts, [])
 
@@ -147,6 +175,40 @@ class TestStorageManipulator(unittest.TestCase):
         fs = manipulator.create_filesystem(p, {"fstype": "swap", "wipe": "superblock"})
         self.assertEqual("swap", fs.fstype)
         self.assertEqual("swap", p.flag)
+
+    def test_create_mounted_subvolume(self):
+        manipulator, disk = make_manipulator_and_disk()
+        p = make_partition(manipulator.model, disk)
+        fs = make_filesystem(manipulator.model, partition=p, fstype="btrfs")
+        sv = manipulator.create_mounted_subvolume(
+            fs, "@", FileSystemSpec(mount="/", options="subvol=@")
+        )
+        self.assertEqual("@", sv.name)
+        self.assertIs(fs, sv.volume)
+        self.assertIn(sv, manipulator.model._actions)
+        mount = manipulator.model._one(type="mount")
+        self.assertEqual("/", mount.path)
+        self.assertEqual("subvol=@", mount.options)
+        self.assertIs(mount, fs.mount())
+
+    def test_delete_mounted_subvolumes(self):
+        manipulator, disk = make_manipulator_and_disk()
+        p = make_partition(manipulator.model, disk)
+        fs = make_filesystem(manipulator.model, partition=p, fstype="btrfs")
+        root_sv = manipulator.create_mounted_subvolume(
+            fs, "@", FileSystemSpec(mount="/", options="subvol=@")
+        )
+        home_sv = manipulator.create_mounted_subvolume(
+            fs, "@home", FileSystemSpec(mount="/home", options="subvol=@home")
+        )
+        root_mount = manipulator.model._one(type="mount", path="/")
+        home_mount = manipulator.model._one(type="mount", path="/home")
+        manipulator.delete_filesystem(fs)
+        self.assertNotIn(fs, manipulator.model._actions, "filesystem")
+        self.assertNotIn(root_sv, manipulator.model._actions, "root subvolume")
+        self.assertNotIn(home_sv, manipulator.model._actions, "home subvolume")
+        self.assertNotIn(root_mount, manipulator.model._actions, "root mount")
+        self.assertNotIn(home_mount, manipulator.model._actions, "home mount")
 
     def test_can_only_add_boot_once(self):
         # This is really testing model code but it's much easier to test with a

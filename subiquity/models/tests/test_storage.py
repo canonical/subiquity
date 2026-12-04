@@ -13,6 +13,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import json
 import pathlib
 import unittest
 from typing import Optional
@@ -489,6 +490,25 @@ class TestStorageModel(unittest.TestCase):
             (status,) = Requirements.for_client(model)
         self.assertEqual(status.kind, GuidanceMessageKind.MOUNT_ROOT)
         self.assertTrue(status.satisfied)
+
+    @parameterized.expand(
+        (
+            (None, False, None),
+            ("defaults,subvol=@", False, "defaults,subvol=@"),
+            ("subvol=@", False, "subvol=@"),
+            (None, True, "defaults,_netdev"),
+            ("defaults,subvol=@", True, "defaults,subvol=@,_netdev"),
+            ("subvol=@", True, "subvol=@,_netdev"),
+            ("defaults,subvol=@,_netdev", True, "defaults,subvol=@,_netdev"),
+            ("subvol=@,_netdev", True, "subvol=@,_netdev"),
+        )
+    )
+    def test_add_mount_netdev_option_merge(self, options, remote, expected):
+        model, partition = make_model_and_partition()
+        fs = make_filesystem(model=model, partition=partition, fstype="btrfs")
+        with mock.patch.object(fs.volume, "on_remote_storage", return_value=remote):
+            mount = model.add_mount(fs, "/", options=options)
+        self.assertEqual(mount.options, expected)
 
     @parameterized.expand(
         (
@@ -1293,6 +1313,46 @@ class TestAutoInstallConfig(unittest.TestCase):
             ),
         )
 
+    def test_subvolume(self):
+        model, disk = make_model_and_disk()
+        fake_up_blockdata(model)
+        model.apply_autoinstall_config(
+            [
+                {"type": "disk", "id": "disk0"},
+                {
+                    "type": "partition",
+                    "id": "part0",
+                    "device": "disk0",
+                    "size": 10 * (2**30),
+                },
+                {
+                    "type": "format",
+                    "id": "fmt0",
+                    "volume": "part0",
+                    "fstype": "btrfs",
+                },
+                {
+                    "type": "subvolume",
+                    "id": "subvol0",
+                    "volume": "fmt0",
+                    "name": "@",
+                },
+                {
+                    "type": "mount",
+                    "id": "mnt0",
+                    "device": "fmt0",
+                    "path": "/",
+                    "options": "subvol=@",
+                },
+            ]
+        )
+        subvol = model._one(type="subvolume")
+        self.assertEqual(subvol.name, "@")
+        self.assertEqual(subvol.volume.fstype, "btrfs")
+        self.assertEqual(subvol.fstype, "btrfs")
+        mount = model._one(type="mount", path="/")
+        self.assertEqual(mount.device, subvol.volume)
+
 
 class TestRenderActions(unittest.TestCase):
     def test_render_does_not_include_unreferenced(self):
@@ -1355,6 +1415,26 @@ class TestRenderActions(unittest.TestCase):
         vol_id = rendered_by_id[fs.id]["volume"]
         self.assertEqual(rendered_by_id[vol_id]["type"], "device")
         self.assertEqual(rendered_by_id[vol_id]["path"], "/dev/vda1")
+
+    @parameterized.expand(
+        (
+            (ActionRenderMode.DEVICES, False),
+            (ActionRenderMode.FORMAT_MOUNT, True),
+        )
+    )
+    def test_render_subvolumes(self, mode: ActionRenderMode, rendered: bool):
+        model = make_model(FirmwareType.NONE)
+        disk1 = make_disk(model, preserve=True)
+        disk1p1 = make_partition(model, disk1, preserve=True)
+        disk1p1.path = "/dev/vda1"
+        fs = model.add_filesystem(disk1p1, "btrfs")
+        subvol = model.add_subvolume(fs, "@")
+        model.add_mount(fs, "/")
+        actions = model._render_actions(mode)
+        rendered_by_id = {action["id"]: action for action in actions}
+        self.assertEqual(rendered, subvol.id in rendered_by_id)
+        if rendered:
+            self.assertEqual("subvolume", rendered_by_id[subvol.id]["type"])
 
     def test_render_includes_all_partitions(self):
         model = make_model(FirmwareType.NONE)
@@ -1738,6 +1818,24 @@ class TestPartition(unittest.TestCase):
         self.assertTrue(p5.is_logical)
         self.assertTrue(p6.is_logical)
         self.assertTrue(p7.is_logical)
+
+    def test_disk_with_partition_at_offset_zero(self):
+        # LP: #2093314 - The first partition of /dev/vda starts at offset 0,
+        # which curtin reports as an unsupported partition table. The disk can
+        # only be used if it is reformatted.
+        with open("examples/machines/existing-partitions.json") as fp:
+            probe_data = json.load(fp)["storage"]
+        for storage_version in 1, 2:
+            with self.subTest(storage_version=storage_version):
+                m = make_model(storage_version=storage_version)
+                m.target = "/target"
+                m.load_probe_data(probe_data)
+                [disk] = [d for d in m.all_disks() if d.path == "/dev/vda"]
+                self.assertEqual("unsupported", disk.ptable)
+                # This used to crash because the offset of the partition at
+                # offset 0 is not specified.
+                gaps.parts_and_gaps(disk, ignore_disk_fs=True)
+                self.assertIsNone(gaps.largest_gap(disk))
 
     def test_os(self):
         m = make_model(storage_version=2)

@@ -58,7 +58,9 @@ class DRConfig:
     want by default in dry-run mode."""
 
     # Tells whether "$source"/var/lib/snapd/seed/systems exists on the source.
-    systems_dir_exists: bool = False
+    # The absence of this directory when install-sources.yaml has a system
+    # label indicates a bad ISO.
+    systems_dir_exists: bool = True
     # Tells whether we should run /usr/bin/ubuntu-advantage instead of using
     # Mock objects.
     pro_magic_attach_run_locally: bool = False

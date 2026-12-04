@@ -1,5 +1,4 @@
 #source-catalog: examples/sources/tpm.yaml
-#dr-config: examples/dry-run-configs/tpm.yaml
 Source:
   source: src-prefer-encrypted
 Serial:

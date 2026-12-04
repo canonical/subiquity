@@ -519,9 +519,11 @@ geoip
 * **type:** boolean
 * **default:** ``true``
 
-If ``geoip`` is set to ``true`` and one of the candidate primary mirrors has the special value ``country-mirror``, a request is made to ``https://geoip.ubuntu.com/lookup``. Subiquity then sets the mirror URI to ``http://CC.archive.ubuntu.com/ubuntu`` where ``CC`` is the country code returned by the lookup. If this section is not interactive, the request expires after 10 seconds.
+If ``geoip`` is set to ``true`` and one of the candidate primary mirrors has the special value ``country-mirror``, Subiquity uses the result of a request to ``https://geoip.ubuntu.com/lookup`` to set the mirror URI to ``http://CC.archive.ubuntu.com/ubuntu``, where ``CC`` is the country code returned by the lookup. If this section is not interactive, the request expires after 10 seconds.
 
-If the legacy behavior (i.e., without mirror-selection) is in use, the geolocation request is made if the mirror to be used is the default, and its URI is replaced by the proper country mirror URI.
+Setting ``geoip`` to ``false`` only disables the selection of a country mirror. It does not prevent the request to ``https://geoip.ubuntu.com/lookup``, which Subiquity makes as soon as the network is up because its result is also used for other purposes, such as detecting the time zone.
+
+If the legacy behavior (i.e., without mirror-selection) is in use, the result of the geolocation request is used if the mirror to be used is the default, and its URI is replaced by the proper country mirror URI.
 
 Examples:
 
@@ -556,7 +558,7 @@ Storage configuration is a complex topic, and the description of the desired con
 Supported layouts
 ^^^^^^^^^^^^^^^^^
 
-The three supported layouts at the time of writing are ``lvm``, ``direct`` and ``zfs``.
+The supported layouts at the time of writing are ``lvm``, ``direct``, ``zfs`` and ``btrfs``.
 
 .. code-block:: yaml
 
@@ -570,6 +572,9 @@ The three supported layouts at the time of writing are ``lvm``, ``direct`` and `
       storage:
         layout:
           name: zfs
+      storage:
+        layout:
+          name: btrfs
 
 
 By default, these layouts install to the largest disk in a system, but you can supply a match spec (see below) to indicate which disk to use:
@@ -601,7 +606,7 @@ By default (except on s390x), the matching disk will be partitioned using a GUID
           name: direct
           ptable: msdos
 
-When using the ``lvm`` layout, LUKS encryption can be enabled by supplying a password.
+When using the ``btrfs``, ``lvm`` or ``zfs`` layout, encryption can be enabled by supplying a password. The ``btrfs`` and ``lvm`` layouts use LUKS; the ``zfs`` layout uses native ZFS encryption with a LUKS-backed keystore.
 
 .. code-block:: yaml
 
@@ -610,6 +615,22 @@ When using the ``lvm`` layout, LUKS encryption can be enabled by supplying a pas
         layout:
           name: lvm
           password: LUKS_PASSPHRASE
+      storage:
+        layout:
+          name: btrfs
+          password: LUKS_PASSPHRASE
+      storage:
+        layout:
+          name: zfs
+          password: LUKS_PASSPHRASE
+
+When using the ``btrfs`` or ``lvm`` layout with a password, a recovery key for the LUKS device can also be requested with ``recovery-key: yes``.
+
+.. note::
+
+   Specifying ``recovery-key`` without ``password`` is an error for all layouts other than ``hybrid``.
+
+The ``btrfs`` layout creates a btrfs filesystem with ``@`` and ``@home`` subvolumes, mounted at ``/`` and ``/home``.
 
 The default is to use the ``lvm`` layout.
 

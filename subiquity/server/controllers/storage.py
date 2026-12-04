@@ -55,7 +55,11 @@ from subiquity.common.storage.requirements import (
     Requirements,
     RequirementSeverity,
 )
-from subiquity.common.storage.spec import FileSystemSpec, PartitionSpec, VolGroupSpec
+from subiquity.common.storage.spec import (
+    FileSystemSpec,
+    PartitionSpec,
+    VolGroupSpec,
+)
 from subiquity.common.types.storage import (
     AddPartitionV2,
     Bootloader,
@@ -148,6 +152,12 @@ system_non_gpt_text = _(
 
 
 DRY_RUN_RESET_SIZE = 500 * MiB
+
+AUTOINSTALL_LAYOUT_CAPABILITIES = {
+    "lvm": (GuidedCapability.LVM, GuidedCapability.LVM_LUKS),
+    "zfs": (GuidedCapability.ZFS, GuidedCapability.ZFS_LUKS_KEYSTORE),
+    "btrfs": (GuidedCapability.BTRFS, GuidedCapability.BTRFS_LUKS),
+}
 
 
 class StorageRecoverableError(RecoverableError):
@@ -334,6 +344,8 @@ class VariationInfo:
                     GuidedCapability.LVM_LUKS,
                     GuidedCapability.ZFS,
                     GuidedCapability.ZFS_LUKS_KEYSTORE,
+                    GuidedCapability.BTRFS,
+                    GuidedCapability.BTRFS_LUKS,
                 ]
             ),
         )
@@ -395,10 +407,17 @@ class StorageController(SubiquityController, StorageManipulator):
             self._probe, propagate_errors=False, cancel_restart=False
         )
         self._examine_systems_task = SingleInstanceTask(self._examine_systems)
+        # Identity of the proxy-restart task the current probe was started
+        # for. None means the probe was started with no restart pending.
+        self._examine_for_restart = None
+        # A new source means the saved systems result is for a different
+        # catalog entry.
+        self._source_configured_count = 0
+        self._examined_source_count = -1
         self.supports_resilient_boot = False
         self.app.hub.subscribe(
             (InstallerChannels.CONFIGURED, "source"),
-            self._examine_systems_task.start_sync,
+            self._on_source_configured,
         )
         self.app.hub.subscribe(InstallerChannels.PRE_SHUTDOWN, self._pre_shutdown)
         self._variation_info: Dict[str, VariationInfo] = {}
@@ -479,21 +498,75 @@ class StorageController(SubiquityController, StorageManipulator):
 
     def _find_disallowed_errors(
         self, capability: GuidedCapability
-    ) -> list[CoreBootEncryptionSupportError] | None:
+    ) -> tuple[VariationInfo, list[CoreBootEncryptionSupportError] | None]:
         for variation in self.find_variations(
             core_boot_classic=capability.is_core_boot()
         ):
             for disallowed in variation.capability_info.disallowed:
                 if capability.is_compatible_with(disallowed.capability):
-                    return disallowed.errors
+                    return variation, disallowed.errors
         raise ValueError(
             f"{capability.name} (or a compatible one) is not disallowed in any variation"
         )
 
+    def _proxy_restart_task(self):
+        proxy = getattr(self.app.controllers, "Proxy", None)
+        if proxy is None:
+            return None
+        return proxy.proxy_set_task
+
+    @property
+    def source_known(self):
+        return self._source_configured_count > 0
+
+    def _on_source_configured(self):
+        self._source_configured_count += 1
+
+    def _probe_matches(self, restart):
+        return (
+            self._examine_systems_task.task is not None
+            and self._examine_for_restart is restart
+            and self._examined_source_count == self._source_configured_count
+        )
+
+    def _start_systems_probe_for(self, restart):
+        if self._probe_matches(restart):
+            return
+        self._examine_for_restart = restart
+        self._examined_source_count = self._source_configured_count
+        self._examine_systems_task.start_sync()
+
+    def _maybe_start_systems_probe(self):
+        if not self.source_known:
+            return
+        restart = self._proxy_restart_task()
+        if restart is not None and not restart.done():
+            return
+        self._start_systems_probe_for(restart)
+
+    def _systems_probe_is_current(self):
+        restart = self._proxy_restart_task()
+        if restart is not None and not restart.done():
+            return False
+        return self._probe_matches(restart)
+
+    async def _ensure_systems_probed(self):
+        # A finished task returns at once; a failed one raises here too.
+        # The loop matters when a storage request overlaps a restart.
+        while True:
+            restart = self._proxy_restart_task()
+            if restart is None:
+                break
+            await restart
+            if self._proxy_restart_task() is restart:
+                break
+        self._maybe_start_systems_probe()
+        await self._examine_systems_task.wait()
+
     async def configured(self):
         # set_info_capability() requires variations info to be populated, so
         # wait for it.
-        await self._examine_systems_task.wait()
+        await self._ensure_systems_probed()
         self._configured = True
         if self._info is None:
             self.set_info_for_capability(GuidedCapability.DIRECT)
@@ -700,7 +773,7 @@ class StorageController(SubiquityController, StorageManipulator):
         await self._start_task
         await self._probe_task.wait()
         await self._probe_firmware_task.wait()
-        await self._examine_systems_task.wait()
+        await self._ensure_systems_probed()
         if False in self._errors:
             raise self._errors[False][0]
         if True in self._errors:
@@ -753,6 +826,22 @@ class StorageController(SubiquityController, StorageManipulator):
     def guided_dd(self, disk: ModelDisk):
         self.model.dd_target = disk
 
+    def _get_passphrase_and_recovery_key(
+        self,
+        choice: GuidedChoiceV2,
+        *,
+        recovery_key_default_suffix: str,
+    ) -> tuple[Optional[str], Optional[RecoveryKeyHandler]]:
+        """Return the passphrase and recovery key handler from choice."""
+        if choice.recovery_key and not choice.password:
+            raise StorageInvalidUsageError(
+                "Cannot have a recovery key without encryption"
+            )
+        recovery_key = RecoveryKeyHandler.from_post_data(
+            choice.recovery_key, default_suffix=recovery_key_default_suffix
+        )
+        return choice.password, recovery_key
+
     def guided_lvm(self, gap, choice: GuidedChoiceV2):
         device = gap.device
         part_align = device.alignment_data().part_align
@@ -768,17 +857,13 @@ class StorageController(SubiquityController, StorageManipulator):
             i += 1
             vg_name = "ubuntu-vg-{}".format(i)
         spec = VolGroupSpec(name=vg_name, devices=set([part]))
-        if choice.password is not None:
-            spec["passphrase"] = choice.password
-        if choice.recovery_key and not choice.password:
-            raise StorageInvalidUsageError(
-                "Cannot have a recovery key without encryption"
-            )
-        recovery_key_handler = RecoveryKeyHandler.from_post_data(
-            choice.recovery_key, default_suffix=f"recovery-key-{vg_name}.txt"
+        passphrase, recovery_key = self._get_passphrase_and_recovery_key(
+            choice, recovery_key_default_suffix=f"recovery-key-{vg_name}.txt"
         )
-        if recovery_key_handler is not None:
-            spec["recovery-key"] = recovery_key_handler
+        if passphrase is not None:
+            spec["passphrase"] = passphrase
+        if recovery_key is not None:
+            spec["recovery-key"] = recovery_key
 
         vg = self.create_volgroup(spec)
         if choice.sizing_policy == SizingPolicy.SCALED:
@@ -869,6 +954,33 @@ class StorageController(SubiquityController, StorageManipulator):
             )
             bpool.create_zfs("BOOT", canmount="off", mountpoint="none")
             bpool.create_zfs(f"BOOT/ubuntu_{uuid}", mountpoint="/boot")
+
+    def guided_btrfs(self, gap, choice: GuidedChoiceV2):
+        device = gap.device
+        part_align = device.alignment_data().part_align
+        bootfs_size = align_up(sizes.get_bootfs_size(gap.size), part_align)
+        gap_boot, gap_rest = gap.split(bootfs_size)
+        bootfs_spec = FileSystemSpec(fstype="ext4", mount="/boot")
+        self.create_partition(device, gap_boot, bootfs_spec)
+        rootdev = self.create_partition(device, gap_rest, FileSystemSpec(fstype=None))
+
+        passphrase, recovery_key = self._get_passphrase_and_recovery_key(
+            choice, recovery_key_default_suffix="recovery-key-btrfs.txt"
+        )
+        rootdev = self.maybe_wrap_in_luks(
+            rootdev, passphrase=passphrase, recovery_key=recovery_key
+        )
+
+        rootfs = self.create_filesystem(rootdev, FileSystemSpec(fstype="btrfs"))
+        self.create_mounted_subvolume(
+            rootfs, "@home", FileSystemSpec(mount="/home", options="subvol=@home")
+        )
+        self.create_mounted_subvolume(
+            rootfs, "@", FileSystemSpec(mount="/", options="subvol=@")
+        )
+
+        self.model.load_or_generate_recovery_keys()
+        self.model.expose_recovery_keys()
 
     @functools.singledispatchmethod
     def start_guided(self, target: GuidedStorageTarget, disk: ModelDisk) -> gaps.Gap:
@@ -1042,6 +1154,8 @@ class StorageController(SubiquityController, StorageManipulator):
             self.guided_lvm(gap, choice)
         elif choice.capability.is_zfs():
             self.guided_zfs(gap, choice)
+        elif choice.capability.is_btrfs():
+            self.guided_btrfs(gap, choice)
         elif choice.capability == GuidedCapability.DIRECT:
             self.guided_direct(gap)
         elif choice.capability == GuidedCapability.DD:
@@ -1062,11 +1176,14 @@ class StorageController(SubiquityController, StorageManipulator):
             return resp_cls(
                 status=ProbeStatus.FAILED, error_report=self._errors[True][1].ref()
             )
-        if not self._examine_systems_task.done():
-            if wait:
-                await self._examine_systems_task.wait()
-            else:
-                return resp_cls(status=ProbeStatus.PROBING)
+        if wait:
+            await self._ensure_systems_probed()
+        elif (
+            not self._systems_probe_is_current()
+            or not self._examine_systems_task.done()
+        ):
+            self._maybe_start_systems_probe()
+            return resp_cls(status=ProbeStatus.PROBING)
         return None
 
     def full_probe_error(self):
@@ -1149,11 +1266,6 @@ class StorageController(SubiquityController, StorageManipulator):
         )
 
         if isinstance(choice.target, GuidedStorageTargetUseGap):
-            # In theory we could set parts_by_offset_size for existing
-            # partitions outside the gap. But with the current implementation,
-            # this is unnecessary.
-            parts_by_offset_size = {}
-
             for part_or_gap in gaps.parts_and_gaps(disk):
                 if not isinstance(part_or_gap, gaps.Gap):
                     continue
@@ -1171,60 +1283,27 @@ class StorageController(SubiquityController, StorageManipulator):
             if not self._info.is_core_boot_use_gap_compatible(gap):
                 raise IncompatibleLocationError
         elif isinstance(choice.target, GuidedStorageTargetReformat):
-            # NOTE: it is not obvious why we try to preserve existing
-            # partitions here rather than simply deleting and recreating
-            # them all, which would be simpler and is cheap for GPT.
-            # This behavior was introduced in commit 72c7e8df and carried
-            # over since.
-            preserved_parts = set()
-
-            if on_volume.schema != disk.ptable:
-                parts_by_offset_size = {}
-                disk.ptable = on_volume.schema
-            else:
-                parts_by_offset_size = {
-                    (part.offset, part.size): part for part in disk.partitions()
-                }
-
-                for _struct, offset, size in on_volume.offsets_and_sizes():
-                    if (offset, size) not in parts_by_offset_size:
-                        continue
-                    part = parts_by_offset_size[(offset, size)]
-                    if on_volume.schema == "gpt":
-                        # Curtin explicitly checks if partitions that we
-                        # preserve have the expected flag.
-                        type_uuid = _struct.gpt_part_type_uuid()
-                        if type_uuid and part.flag != ptable_part_type_to_flag(
-                            type_uuid
-                        ):
-                            continue
-                    preserved_parts.add(part)
-
-                for part in list(disk.partitions()):
-                    if part not in preserved_parts:
-                        self.delete_partition(part)
-                        del parts_by_offset_size[(part.offset, part.size)]
-
-            if not preserved_parts:
-                self.reformat(disk, on_volume.schema)
+            # We used to try to preserve existing partitions that matched
+            # the volume structure by offset, size and type. This was
+            # removed as it added complexity and was a source of bugs
+            # (LP: #2166668). We now always reformat the disk and recreate
+            # all partitions from the volume structure instead.
+            self.reformat(disk, on_volume.schema)
         else:
             raise RuntimeError(
                 "only reformat (and experimental use-gap) are supported for TPM/FDE"
             )
 
         for structure, offset, size in on_volume.offsets_and_sizes():
-            if (offset, size) in parts_by_offset_size:
-                part = parts_by_offset_size[(offset, size)]
-            else:
-                if (
-                    structure.role == snapdtypes.Role.SYSTEM_DATA
-                    and structure == on_volume.structure[-1]
-                ):
-                    gap = gaps.at_offset(disk, offset)
-                    size = gap.size
-                part = self.model.add_partition(
-                    disk, offset=offset, size=size, check_alignment=False
-                )
+            if (
+                structure.role == snapdtypes.Role.SYSTEM_DATA
+                and structure == on_volume.structure[-1]
+            ):
+                gap = gaps.at_offset(disk, offset)
+                size = gap.size
+            part = self.model.add_partition(
+                disk, offset=offset, size=size, check_alignment=False
+            )
 
             type_uuid = structure.gpt_part_type_uuid()
             if type_uuid:
@@ -2221,7 +2300,7 @@ class StorageController(SubiquityController, StorageManipulator):
         # Now let's generate an autoinstall error that includes usable info
         error = None
         try:
-            disallowed_errors = self._find_disallowed_errors(capability)
+            variation, disallowed_errors = self._find_disallowed_errors(capability)
         except ValueError:
             pass
         else:
@@ -2244,7 +2323,9 @@ class StorageController(SubiquityController, StorageManipulator):
                             error_kinds=[error.kind],
                         ),
                     )
-                    await self.execute_fix_action(action_proceed)
+                    await self.execute_fix_action(
+                        action_proceed, system_label=variation.label
+                    )
                     await self.ensure_core_boot_autoinstall_capability_compatible(
                         capability, accepted_errors=accepted_errors
                     )
@@ -2341,26 +2422,23 @@ class StorageController(SubiquityController, StorageManipulator):
                 sizing_policy = SizingPolicy.from_string(
                     layout.get("sizing-policy", None)
                 )
-                if password is not None:
-                    capability = GuidedCapability.LVM_LUKS
-                else:
-                    capability = GuidedCapability.LVM
-                if recovery_key and password is None:
-                    raise Exception(
-                        "recovery_key can only be used if password is specified"
-                    )
-                guided_recovery_key = RecoveryKey.from_autoinstall(recovery_key)
 
+            if name in AUTOINSTALL_LAYOUT_CAPABILITIES:
+                unencrypted, encrypted = AUTOINSTALL_LAYOUT_CAPABILITIES[name]
+                capability = encrypted if password is not None else unencrypted
             elif name == "dd":
                 capability = GuidedCapability.DD
                 assert mode == "reformat_disk"
-            elif name == "zfs":
-                if password is not None:
-                    capability = GuidedCapability.ZFS_LUKS_KEYSTORE
-                else:
-                    capability = GuidedCapability.ZFS
             else:
                 capability = GuidedCapability.DIRECT
+
+            if recovery_key and password is None:
+                raise Exception(
+                    "recovery_key can only be used if password is specified"
+                )
+
+            if capability.is_lvm() or capability.is_btrfs():
+                guided_recovery_key = RecoveryKey.from_autoinstall(recovery_key)
 
         if mode == "reformat_disk":
             match = layout.get("match", {"size": "largest"})
