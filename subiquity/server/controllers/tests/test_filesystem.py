@@ -13,6 +13,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import asyncio
 import contextlib
 import copy
 import re
@@ -92,6 +93,7 @@ from subiquity.server.snapd import types as snapdtypes
 from subiquity.server.snapd.info import SnapdInfo
 from subiquity.server.snapd.system_getter import SystemGetter
 from subiquity.server.snapd.types import VolumesAuth, VolumesAuthMode
+from subiquity.server.types import InstallerChannels
 from subiquitycore.snapd import AsyncSnapd, SnapdConnection, get_fake_connection
 from subiquitycore.tests.mocks import make_app
 from subiquitycore.tests.parameterized import parameterized
@@ -169,6 +171,7 @@ class TestSubiquityControllerFilesystem(IsolatedAsyncioTestCase):
 
     def setUp(self):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.bootloader = "UEFI"
         self.app.command_runner = mock.AsyncMock()
         self.app.prober = mock.AsyncMock()
@@ -1840,6 +1843,7 @@ class TestSubiquityControllerFilesystem(IsolatedAsyncioTestCase):
 class TestRunAutoinstallGuided(IsolatedAsyncioTestCase):
     def setUp(self):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.bootloader = None
         self.app.snapdinfo = mock.Mock(spec=SnapdInfo)
         self.fsc = FilesystemController(self.app)
@@ -1922,6 +1926,7 @@ class TestGuided(IsolatedAsyncioTestCase):
 
     async def _guided_setup(self, bootloader, ptable, storage_version=None):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.bootloader = bootloader.value
         self.app.snapdinfo = mock.Mock(spec=SnapdInfo)
         self.controller = FilesystemController(self.app)
@@ -2285,6 +2290,7 @@ class TestGuided(IsolatedAsyncioTestCase):
 class TestLayout(IsolatedAsyncioTestCase):
     def setUp(self):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.bootloader = None
         self.fsc = FilesystemController(app=self.app)
 
@@ -2332,6 +2338,7 @@ class TestLayout(IsolatedAsyncioTestCase):
 class TestGuidedV2(IsolatedAsyncioTestCase):
     async def _setup(self, bootloader, ptable, fix_bios=True, **kw):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.bootloader = bootloader.value
         self.app.snapdinfo = mock.Mock(spec=SnapdInfo)
         self.fsc = FilesystemController(app=self.app)
@@ -2355,6 +2362,7 @@ class TestGuidedV2(IsolatedAsyncioTestCase):
         }
         self.fsc._probe_task.task = mock.Mock()
         self.fsc._examine_systems_task.task = mock.Mock()
+        self.fsc._examined_source_count = self.fsc._source_configured_count
         if bootloader == Bootloader.BIOS and ptable != "msdos" and fix_bios:
             make_partition(
                 self.model,
@@ -3058,6 +3066,7 @@ class TestGuidedV2(IsolatedAsyncioTestCase):
 class TestManualBoot(IsolatedAsyncioTestCase):
     def _setup(self, bootloader, ptable, **kw):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.bootloader = bootloader.value
         self.fsc = FilesystemController(app=self.app)
         self.fsc.calculate_suggested_install_min = mock.Mock()
@@ -3067,6 +3076,7 @@ class TestManualBoot(IsolatedAsyncioTestCase):
         self.fsc._probe_task.task = mock.Mock()
         self.fsc._probe_firmware_task.task = mock.Mock()
         self.fsc._examine_systems_task.task = mock.Mock()
+        self.fsc._examined_source_count = self.fsc._source_configured_count
 
     @parameterized.expand(bootloaders_and_ptables)
     async def test_get_boot_disks_only(self, bootloader, ptable):
@@ -3122,6 +3132,7 @@ class TestManualBoot(IsolatedAsyncioTestCase):
 class TestCoreBootInstallMethods(IsolatedAsyncioTestCase):
     def setUp(self):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.command_runner = mock.AsyncMock()
         self.app.opts.bootloader = "UEFI"
         self.app.opts.block_probing_timeout = None
@@ -3440,6 +3451,7 @@ class TestMatchingDisks(IsolatedAsyncioTestCase):
     def setUp(self):
         bootloader = Bootloader.UEFI
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.bootloader = bootloader.value
         self.fsc = FilesystemController(app=self.app)
         self.fsc.model = make_model(bootloader)
@@ -3475,6 +3487,7 @@ class TestMatchingDisks(IsolatedAsyncioTestCase):
 class TestResetPartitionLookAhead(IsolatedAsyncioTestCase):
     def setUp(self):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.bootloader = None
         self.fsc = FilesystemController(app=self.app)
 
@@ -3558,6 +3571,7 @@ class TestGuidedChoiceValidation(IsolatedAsyncioTestCase):
 class TestCalculateEntropy(IsolatedAsyncioTestCase):
     def setUp(self):
         self.app = make_app()
+        self.app.controllers.Proxy = None
         self.app.opts.bootloader = None
         self.fsc = FilesystemController(app=self.app)
         self.fsc._info = mock.Mock()
@@ -3658,3 +3672,109 @@ class TestCalculateEntropy(IsolatedAsyncioTestCase):
                 )
 
         self.assertEqual(expected_entropy, actual)
+
+
+class TestSystemsProbeOrdering(IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.app = make_app()
+        self.app.opts.bootloader = None
+        self.probes = []
+
+        class Proxy:
+            _set_task = None
+
+            @property
+            def proxy_set_task(self):
+                return self._set_task
+
+        self.proxy = Proxy()
+        self.app.controllers.Proxy = self.proxy
+        self.fsc = FilesystemController(self.app)
+
+        async def examine():
+            self.probes.append(self.fsc._examine_for_restart)
+
+        self.fsc._examine_systems_task.func = examine
+
+    async def _configure_source(self):
+        await self.app.hub.abroadcast((InstallerChannels.CONFIGURED, "source"))
+
+    async def test_desktop_probes_when_storage_uses_the_result(self):
+        await self._configure_source()
+        self.assertIsNone(self.fsc._examine_systems_task.task)
+
+        await self.fsc._ensure_systems_probed()
+        await self.fsc._ensure_systems_probed()
+
+        self.assertEqual([None], self.probes)
+
+    async def test_source_change_reprobes_when_storage_uses_the_result(self):
+        await self._configure_source()
+        await self.fsc._ensure_systems_probed()
+
+        await self._configure_source()
+        self.assertEqual([None], self.probes)
+
+        await self.fsc._ensure_systems_probed()
+        await self.fsc._ensure_systems_probed()
+
+        self.assertEqual([None, None], self.probes)
+
+    async def test_autoinstall_probes_once_after_proxy_restart(self):
+        release = asyncio.Event()
+
+        async def restart():
+            await release.wait()
+
+        self.proxy._set_task = asyncio.create_task(restart())
+        await self._configure_source()
+        self.assertIsNone(self.fsc._examine_systems_task.task)
+
+        ensured = asyncio.create_task(self.fsc._ensure_systems_probed())
+        await asyncio.sleep(0)
+        self.assertFalse(ensured.done())
+        self.assertEqual([], self.probes)
+
+        release.set()
+        await ensured
+        await self.fsc._ensure_systems_probed()
+
+        self.assertEqual([self.proxy._set_task], self.probes)
+
+    async def test_server_text_probes_once_after_proxy_restart(self):
+        await self._configure_source()
+        self.assertIsNone(self.fsc._examine_systems_task.task)
+
+        release = asyncio.Event()
+
+        async def restart():
+            await release.wait()
+
+        self.proxy._set_task = asyncio.create_task(restart())
+        ensured = asyncio.create_task(self.fsc._ensure_systems_probed())
+        await asyncio.sleep(0)
+        self.assertFalse(ensured.done())
+        self.assertEqual([], self.probes)
+
+        release.set()
+        await ensured
+
+        self.assertEqual([self.proxy._set_task], self.probes)
+
+    async def test_guided_get_waits_out_an_in_flight_restart(self):
+        await self._configure_source()
+        self.fsc._probe_task = mock.Mock(done=mock.Mock(return_value=True))
+        self.fsc._probe_firmware_task = mock.Mock(done=mock.Mock(return_value=True))
+        self.fsc._errors = {}
+
+        self.proxy._set_task = asyncio.create_task(self._hold_restart())
+        status = await self.fsc.v2_guided_GET()
+
+        self.assertEqual(ProbeStatus.PROBING, status.status)
+        self.assertEqual([], self.probes)
+        self.proxy._set_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await self.proxy._set_task
+
+    async def _hold_restart(self):
+        await asyncio.Event().wait()
