@@ -641,7 +641,7 @@ class _Formattable(ABC):
             return []
         return sorted(
             (m.path for m in self._fs.mounts()),
-            key=lambda path: (path.count("/"), path),
+            key=lambda path: (len(pathlib.PurePosixPath(path).parents), path),
         )
 
     @property
@@ -1452,8 +1452,7 @@ class Mount:
             # device-less mounts (like tmpfs) are never /boot/efi
             return True
         if self.device._subvolumes:
-            # Subvolume mounts come from the guided layout and are kept,
-            # so the layout stays complete.
+            # subvolumes mounts
             return False
         if not isinstance(self.device.volume, Partition):
             # Can't be /boot/efi if volume is not a partition

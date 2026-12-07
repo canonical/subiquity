@@ -22,9 +22,16 @@ import attr
 
 from subiquity.common.storage import boot, gaps, sizes
 from subiquity.common.storage.actions import DeviceAction
+from subiquity.common.storage.errors import StorageInvalidUsageError
 from subiquity.common.storage.manipulator import StorageManipulator
 from subiquity.common.storage.spec import FileSystemSpec
-from subiquity.models.storage import FirmwareType, MiB, Partition, RecoveryKeyHandler
+from subiquity.models.storage import (
+    FirmwareType,
+    MiB,
+    Mount,
+    Partition,
+    RecoveryKeyHandler,
+)
 from subiquity.models.tests.test_storage import (
     assert_btrfs_with_subvolumes,
     make_btrfs_with_subvolumes,
@@ -53,6 +60,7 @@ def make_manipulator_and_disk(firmware_type=None):
 
 REJECTED_SUBVOLUME_EDITS = (
     ({"fstype": "ext4"}, "format"),
+    ({"fstype": None}, "format"),
     ({"mount": "/srv"}, "mounts"),
     ({"mount": None}, "mounts"),
     ({"wipe": "zero"}, "wipe"),
@@ -206,15 +214,17 @@ class TestStorageManipulator(unittest.TestCase):
         self.assertEqual(1, len(fs.mounts()))
         self.assertNotIn(path, p.mount_paths)
 
-    @parameterized.expand(
-        (
-            ({},),
-            # the current mount, as reported to clients, is not a change
-            ({"mount": "/"},),
-        )
-    )
-    def test_resize_keeps_subvolume_layout(self, extra):
+    def test_resize_keeps_subvolume_layout(self):
         manipulator, disk, p, fs = self._btrfs_with_subvolumes()
+        new_size = p.size + (1 << 30)
+        manipulator.partition_disk_handler(disk, {"size": new_size}, partition=p)
+        self.assertEqual(new_size, p.size)
+        assert_btrfs_with_subvolumes(self, p, fs)
+
+    @parameterized.expand((({"mount": "/"},), ({"wipe": None},)))
+    def test_resize_keeps_subvolume_layout_with_unchanged_fields(self, extra):
+        manipulator, disk, p, fs = self._btrfs_with_subvolumes()
+        p.wipe = "superblock"
         new_size = p.size + (1 << 30)
         manipulator.partition_disk_handler(
             disk, {"size": new_size, **extra}, partition=p
@@ -229,12 +239,28 @@ class TestStorageManipulator(unittest.TestCase):
         size, offset = p.size, trailing.offset
         # a resize request alongside the forbidden change must not be applied
         spec = {**spec, "size": p.size + (1 << 30)}
-        with self.assertRaisesRegex(Exception, what):
+        with self.assertRaisesRegex(StorageInvalidUsageError, what):
             manipulator.partition_disk_handler(disk, spec, partition=p)
         self.assertEqual(size, p.size)
         self.assertFalse(p.resize)
         self.assertEqual(offset, trailing.offset)
         assert_btrfs_with_subvolumes(self, p, fs)
+
+    def test_edit_multiple_mounts_rejects_rebuild(self):
+        manipulator, disk = make_manipulator_and_disk()
+        p = make_partition(manipulator.model, disk, size=disk.size // 2)
+        fs = make_filesystem(manipulator.model, p)
+        manipulator.model.add_mount(fs, "/")
+        manipulator.model._actions.append(
+            Mount(m=manipulator.model, device=fs, path="/home")
+        )
+
+        with self.assertRaisesRegex(StorageInvalidUsageError, "mounts"):
+            manipulator.partition_disk_handler(disk, {"mount": None}, partition=p)
+
+        self.assertFalse(fs._subvolumes)
+        self.assertIs(fs, p.fs())
+        self.assertEqual(["/", "/home"], p.mount_paths)
 
     def test_can_only_add_boot_once(self):
         # This is really testing model code but it's much easier to test with a
@@ -969,7 +995,7 @@ class TestLogicalVolumeResize(unittest.TestCase):
         name, size = lv.name, lv.size
         # a rename and resize alongside the forbidden change must not apply
         spec = {**spec, "name": "renamed", "size": lv.size + gaps.LVM_CHUNK_SIZE}
-        with self.assertRaisesRegex(Exception, what):
+        with self.assertRaisesRegex(StorageInvalidUsageError, what):
             self.manipulator.logical_volume_handler(vg, spec, partition=lv, gap=None)
         self.assertEqual(name, lv.name)
         self.assertEqual(size, lv.size)

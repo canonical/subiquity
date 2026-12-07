@@ -44,12 +44,16 @@ from curtin import swap
 from curtin.storage_config import ptable_part_type_to_flag
 from curtin.util import human2bytes
 
-from subiquity.common.api.recoverable_error import RecoverableError
 from subiquity.common.apidef import API
 from subiquity.common.errorreport import ErrorReport, ErrorReportKind
 from subiquity.common.os import read_ubuntu_info
 from subiquity.common.storage import boot, gaps, labels, sizes
 from subiquity.common.storage.actions import DeviceAction
+from subiquity.common.storage.errors import (
+    StorageConstraintViolationError,
+    StorageInvalidUsageError,
+    StorageNotFoundError,
+)
 from subiquity.common.storage.manipulator import StorageManipulator
 from subiquity.common.storage.requirements import (
     Requirements,
@@ -158,36 +162,6 @@ AUTOINSTALL_LAYOUT_CAPABILITIES = {
     "zfs": (GuidedCapability.ZFS, GuidedCapability.ZFS_LUKS_KEYSTORE),
     "btrfs": (GuidedCapability.BTRFS, GuidedCapability.BTRFS_LUKS),
 }
-
-
-class StorageRecoverableError(RecoverableError):
-    produce_crash_report = False
-
-
-class StorageInvalidUsageError(StorageRecoverableError):
-    """Exception to raise when a storage endpoint is not properly used."""
-
-    code = "storage-invalid-usage"
-    title = _("Invalid use of storage endpoint")
-
-
-class StorageConstraintViolationError(StorageRecoverableError):
-    """Exception to raise when a constraint is violated at runtime.
-    Examples:
-     - not enough space on the disk to create a partition
-     - requesting a boot configuration that is not supported by the hardware
-    """
-
-    code = "storage-constraint-violated"
-    title = _("Storage constraint violated")
-
-
-class StorageNotFoundError(StorageRecoverableError):
-    """Exception to raise when a storage entity declared in a request (e.g., a
-    disk, a partition, ...) is not found in the model."""
-
-    code = "storage-not-found"
-    title = _("Storage entity not found")
 
 
 class IncompatibleLocationError(Exception):
@@ -1822,28 +1796,6 @@ class StorageController(SubiquityController, StorageManipulator):
                     "edit_partition does not support changing partition name"
                 )
         spec: PartitionSpec = {}
-
-        fs = partition.fs()
-        if fs is not None and fs._subvolumes:
-            # A filesystem with subvolumes has several mounts, and the API
-            # reports one mount per partition, so only resizing is supported
-            # here. The mount reported by GET is accepted as unchanged.
-            if data.partition.mount not in (None, partition.primary_mount_path):
-                raise StorageInvalidUsageError(
-                    "cannot change the mount of a filesystem with subvolumes"
-                )
-            if data.partition.format not in (None, fs.fstype):
-                raise StorageInvalidUsageError(
-                    "cannot change the format of a filesystem with subvolumes"
-                )
-            if data.partition.wipe not in (None, partition.wipe):
-                raise StorageInvalidUsageError(
-                    "cannot change the wipe of a filesystem with subvolumes"
-                )
-            if data.partition.size is not None:
-                spec["size"] = data.partition.size
-            self.partition_disk_handler(disk, spec, partition=partition)
-            return await self.v2_GET()
 
         # Handle mounts
         if data.partition.mount is None:

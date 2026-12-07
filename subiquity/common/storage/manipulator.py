@@ -19,6 +19,7 @@ from typing import Optional
 from curtin.block import get_resize_fstypes
 
 from subiquity.common.storage import boot, gaps
+from subiquity.common.storage.errors import StorageInvalidUsageError
 from subiquity.common.storage.spec import (
     FileSystemSpec,
     LogicalVolumeSpec,
@@ -339,26 +340,36 @@ class StorageManipulator:
         return True
 
     def _edit_keeps_subvolume_layout(self, volume, spec) -> bool:
-        """A volume whose filesystem has subvolumes may only be resized or renamed.
+        """A volume with subvolumes or multiple mounts may only be resized/renamed.
 
         volume is the partition or logical volume being edited.  Rebuilding
-        its filesystem from the single spec["mount"] would replace its
-        subvolumes and their mounts with one plain mount.  Changing the
-        format or wipe goes through delete/reformat instead.  Raises before
-        anything is modified if the edit asks for more than a resize or
-        rename.
+        its filesystem from the single spec["mount"] would discard subvolumes
+        or additional mounts.  Changing the format or wipe goes through
+        delete/reformat instead.  Raises before anything is modified if the
+        edit asks for more than a resize or rename.
         """
         fs = volume.fs()
-        if fs is None or not fs._subvolumes:
+        if fs is None:
             return False
-        if spec.get("fstype", fs.fstype) not in (fs.fstype, None):
-            raise Exception("cannot change format of a filesystem with subvolumes")
-        if spec.get("wipe", volume.wipe) != volume.wipe:
-            raise Exception("cannot change wipe of a filesystem with subvolumes")
+        if not fs._subvolumes and len(fs.mounts()) <= 1:
+            return False
+        if "fstype" in spec and spec["fstype"] != fs.fstype:
+            raise StorageInvalidUsageError(
+                "cannot change format of a filesystem with subvolumes "
+                "or multiple mounts"
+            )
+        if spec.get("wipe") not in (None, volume.wipe):
+            raise StorageInvalidUsageError(
+                "cannot change wipe of a filesystem with subvolumes "
+                "or multiple mounts"
+            )
         # A present "mount" key is a request (None means unmount); only the
         # value reported for this volume counts as unchanged.
         if "mount" in spec and spec["mount"] != volume.primary_mount_path:
-            raise Exception("cannot change mounts of a filesystem with subvolumes")
+            raise StorageInvalidUsageError(
+                "cannot change mounts of a filesystem with subvolumes "
+                "or multiple mounts"
+            )
         return True
 
     def partition_disk_handler(

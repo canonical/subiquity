@@ -1161,6 +1161,9 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
     def _btrfs_subvolume_partition(self):
         self.ctrler.model, d = make_model_and_disk()
         p = make_partition(self.ctrler.model, d, size=d.size // 2)
+        # Match a newly-created guided partition. An omitted wipe in an edit
+        # request must not be mistaken for a request to change this value.
+        p.wipe = "superblock"
         return d, p, make_btrfs_with_subvolumes(self.ctrler.model, p)
 
     @parameterized.expand((("size_only",), ("echo_get",)))
@@ -1186,7 +1189,9 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
             (dict(mount="/srv"), "mount"),
             (dict(mount="/home"), "mount"),
             (dict(mount=""), "mount"),
+            (dict(format=""), "format"),
             (dict(format="ext4", wipe="superblock"), "format"),
+            (dict(wipe="zero"), "wipe"),
         )
     )
     async def test_v2_edit_partition_POST_subvolumes_reject(self, kw, what):
