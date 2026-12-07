@@ -222,6 +222,19 @@ class VM:
             "autoinstall",
             "--noautoconsole",
         ]
+        if self.firmware == Firmware.UEFI:
+            # secure boot, on by default, ignores the kernel from --location
+            # which causes --extra-args to be ignored
+            cmd.extend(
+                [
+                    "--boot",
+                    "uefi,firmware.feature0.name=secure-boot,firmware.feature0.enabled=no",
+                ]
+            )
+        elif self.firmware != Firmware.BIOS:
+            raise NotImplementedError(
+                f"virt-install integration for {self.firmware} not supported"
+            )
 
         try:
             print(f"creating install domain {self.domain}")
@@ -382,6 +395,8 @@ class VM:
             str(self.vmm.ssh_key),
             "-F",
             "none",
+            "-oPasswordAuthentication=no",
+            "-oPubkeyAuthentication=yes",
             "-oStrictHostKeyChecking=off",
             "-oUserKnownHostsFile=/dev/null",
         ]
