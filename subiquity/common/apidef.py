@@ -405,6 +405,7 @@ class API:
                     scenarios."""
 
             class core_boot_recovery_key:
+                @redacted_response
                 def GET() -> str: ...
 
             class core_boot_encryption_features:
