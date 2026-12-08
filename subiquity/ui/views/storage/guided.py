@@ -15,7 +15,7 @@
 
 import logging
 import pathlib
-from typing import Optional
+from typing import Any, Optional
 
 import attr
 from urwid import Text, connect_signal
@@ -96,7 +96,7 @@ class LVMOptionsForm(SubForm):
     luks_options = SubFormField(LUKSOptionsForm, "", help=NO_HELP)
 
 
-def summarize_device(disk):
+def summarize_device(disk: Disk) -> list[Any]:
     label = disk.label
     rows = [
         (
