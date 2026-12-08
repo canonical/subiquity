@@ -134,7 +134,8 @@ class GuidedDiskSelectionViewTests(unittest.TestCase):
         names = [bf.field.name for bf in view.form._fields]
         self.assertIn("choice_direct", names)
         self.assertIn("choice_lvm", names)
-        self.assertNotIn("choice_tpm", names)
+        self.assertNotIn("choice_core_boot_classic_encrypted", names)
+        self.assertNotIn("choice_core_boot_classic_unencrypted", names)
         # Custom is not offered unless a manual target is present.
         self.assertNotIn("choice_custom", names)
 
@@ -145,6 +146,24 @@ class GuidedDiskSelectionViewTests(unittest.TestCase):
 
         self.assertFalse(view.form.choice_direct.value)
         self.assertTrue(view.form.choice_lvm.value)
+
+    def test_mixed_disk_defaults_to_lvm(self):
+        # When both LVM and core-boot caps are available, LVM is the
+        # default — TPM/FDE is experimental and should only be the default
+        # when no non-core-boot caps are available.
+        disk = make_disk()
+        target = make_target(
+            allowed=[
+                GuidedCapability.DIRECT,
+                GuidedCapability.LVM,
+                GuidedCapability.LVM_LUKS,
+                GuidedCapability.CORE_BOOT_PREFER_ENCRYPTED,
+            ]
+        )
+        view = GuidedDiskSelectionView(make_controller(), [target], {disk.id: disk})
+
+        self.assertTrue(view.form.choice_lvm.value)
+        self.assertFalse(view.form.choice_core_boot_classic_encrypted.value)
 
     def test_lvm_choice_routes_to_guided_lvm(self):
         disk = make_disk()
@@ -190,8 +209,9 @@ class GuidedDiskSelectionViewTests(unittest.TestCase):
         view = GuidedDiskSelectionView(controller, [target], {disk.id: disk})
 
         names = [bf.field.name for bf in view.form._fields]
-        self.assertIn("choice_tpm", names)
-        self.assertTrue(view.form.choice_tpm.value)
+        self.assertIn("choice_core_boot_classic_encrypted", names)
+        self.assertTrue(view.form.choice_core_boot_classic_encrypted.value)
+        self.assertNotIn("choice_core_boot_classic_unencrypted", names)
 
         view.done(None)
 
@@ -213,27 +233,40 @@ class GuidedDiskSelectionViewTests(unittest.TestCase):
         controller = make_controller()
         view = GuidedDiskSelectionView(controller, [target], {disk.id: disk})
 
-        self.assertFalse(view.form.choice_tpm.enabled)
-        self.assertIn("TPM not found", view.form.choice_tpm.help)
+        names = [bf.field.name for bf in view.form._fields]
+        self.assertIn("choice_core_boot_classic_unencrypted", names)
+        self.assertTrue(view.form.choice_core_boot_classic_unencrypted.value)
+        self.assertFalse(view.form.choice_core_boot_classic_encrypted.enabled)
+        self.assertEqual(
+            view.form.choice_core_boot_classic_encrypted.help, "TPM not found"
+        )
 
         view.done(None)
 
         choice = controller.guided_choice.call_args.args[0]
         self.assertEqual(choice.capability, GuidedCapability.CORE_BOOT_UNENCRYPTED)
 
-    def test_tpm_prefer_encrypted(self):
+    def test_tpm_prefer_encrypted_shows_both_radios(self):
         disk = make_disk()
         target = make_target(allowed=[GuidedCapability.CORE_BOOT_PREFER_ENCRYPTED])
         view = GuidedDiskSelectionView(make_controller(), [target], {disk.id: disk})
 
-        self.assertTrue(view.form.choice_tpm.value)
+        names = [bf.field.name for bf in view.form._fields]
+        self.assertIn("choice_core_boot_classic_encrypted", names)
+        self.assertIn("choice_core_boot_classic_unencrypted", names)
+        self.assertTrue(view.form.choice_core_boot_classic_encrypted.value)
+        self.assertFalse(view.form.choice_core_boot_classic_unencrypted.value)
 
-    def test_tpm_prefer_unencrypted(self):
+    def test_tpm_prefer_unencrypted_shows_both_radios(self):
         disk = make_disk()
         target = make_target(allowed=[GuidedCapability.CORE_BOOT_PREFER_UNENCRYPTED])
         view = GuidedDiskSelectionView(make_controller(), [target], {disk.id: disk})
 
-        self.assertFalse(view.form.choice_tpm.value)
+        names = [bf.field.name for bf in view.form._fields]
+        self.assertIn("choice_core_boot_classic_encrypted", names)
+        self.assertIn("choice_core_boot_classic_unencrypted", names)
+        self.assertFalse(view.form.choice_core_boot_classic_encrypted.value)
+        self.assertTrue(view.form.choice_core_boot_classic_unencrypted.value)
 
     def test_custom_choice_routes_to_manual(self):
         disk = make_disk()
@@ -271,7 +304,8 @@ class GuidedDiskSelectionViewTests(unittest.TestCase):
             for name in (
                 "choice_direct",
                 "choice_lvm",
-                "choice_tpm",
+                "choice_core_boot_classic_encrypted",
+                "choice_core_boot_classic_unencrypted",
                 "choice_custom",
             )
             if view.form._field_present(name) and getattr(view.form, name).value
@@ -319,6 +353,75 @@ class GuidedDiskSelectionViewTests(unittest.TestCase):
 
         self.assertFalse(view.form.choice_lvm.enabled)
         self.assertTrue(view.form.choice_direct.value)
+
+    def test_unencrypted_radio_hidden_when_direct_also_available(self):
+        # When CORE_BOOT_UNENCRYPTED is in allowed alongside DIRECT/LVM,
+        # the unencrypted radio is deliberately masked (removed at init
+        # time) because the user can pick DIRECT/LVM for an unencrypted
+        # install.
+        disk = make_disk()
+        target = make_target(
+            allowed=[
+                GuidedCapability.DIRECT,
+                GuidedCapability.LVM,
+                GuidedCapability.LVM_LUKS,
+                GuidedCapability.CORE_BOOT_UNENCRYPTED,
+            ],
+            disallowed=[
+                GuidedDisallowedCapability(
+                    capability=GuidedCapability.CORE_BOOT_ENCRYPTED,
+                    reason=GuidedDisallowedCapabilityReason.CORE_BOOT_ENCRYPTION_UNAVAILABLE,
+                    message="No suitable TPM 2.0 device was found",
+                )
+            ],
+        )
+        view = GuidedDiskSelectionView(make_controller(), [target], {disk.id: disk})
+
+        names = [bf.field.name for bf in view.form._fields]
+        self.assertNotIn("choice_core_boot_classic_unencrypted", names)
+        self.assertIn("choice_core_boot_classic_encrypted", names)
+        self.assertFalse(view.form.choice_core_boot_classic_encrypted.enabled)
+
+    def test_unencrypted_radio_shown_when_only_option(self):
+        # When CORE_BOOT_UNENCRYPTED is the only cap (no DIRECT/LVM),
+        # the unencrypted radio is shown as the only guided option.
+        disk = make_disk()
+        target = make_target(
+            allowed=[GuidedCapability.CORE_BOOT_UNENCRYPTED],
+            disallowed=[
+                GuidedDisallowedCapability(
+                    capability=GuidedCapability.CORE_BOOT_ENCRYPTED,
+                    reason=GuidedDisallowedCapabilityReason.CORE_BOOT_ENCRYPTION_UNAVAILABLE,
+                    message="No suitable TPM 2.0 device was found",
+                )
+            ],
+        )
+        view = GuidedDiskSelectionView(make_controller(), [target], {disk.id: disk})
+
+        names = [bf.field.name for bf in view.form._fields]
+        self.assertIn("choice_core_boot_classic_unencrypted", names)
+        self.assertTrue(view.form.choice_core_boot_classic_unencrypted.value)
+
+    def test_unencrypted_radio_hidden_when_prefer_encrypted_with_direct(self):
+        # Even for PREFER_ENCRYPTED, the unencrypted radio is hidden when
+        # DIRECT/LVM are also available — the user picks DIRECT/LVM for
+        # unencrypted, and the unencrypted core boot classic option is
+        # deliberately masked.
+        disk = make_disk()
+        target = make_target(
+            allowed=[
+                GuidedCapability.DIRECT,
+                GuidedCapability.LVM,
+                GuidedCapability.LVM_LUKS,
+                GuidedCapability.CORE_BOOT_PREFER_ENCRYPTED,
+            ],
+        )
+        view = GuidedDiskSelectionView(make_controller(), [target], {disk.id: disk})
+
+        names = [bf.field.name for bf in view.form._fields]
+        self.assertNotIn("choice_core_boot_classic_unencrypted", names)
+        self.assertIn("choice_core_boot_classic_encrypted", names)
+        self.assertTrue(view.form.choice_core_boot_classic_encrypted.enabled)
 
 
 def make_lvm_target(disk_id="sda"):
