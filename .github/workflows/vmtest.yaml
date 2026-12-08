@@ -102,13 +102,21 @@ jobs:
             "$ISO_DIR/${ISO_NAME%.iso}-test.iso"
           ls -lh "$ISO_DIR/${ISO_NAME%.iso}-test.iso"
 
-        # Quick smoke test for PRs.
+        # Quick bios smoke test for PRs.
       - name: run bios direct
         if: github.event_name == 'pull_request'
         run: |
           sudo PYTHONPATH=. pytest-3 -v \
             --iso="$ISO_DIR/${ISO_NAME%.iso}-test.iso" \
             -k test_bios_direct vmtests
+
+        # Quick uefi smoke test for PRs.
+      - name: run uefi direct
+        if: github.event_name == 'pull_request'
+        run: |
+          sudo PYTHONPATH=. pytest-3 -v \
+            --iso="$ISO_DIR/${ISO_NAME%.iso}-test.iso" \
+            -k test_uefi_direct vmtests
 
       # Daily (and manually triggered) run of the full suite.
       - name: run full vmtest suite
