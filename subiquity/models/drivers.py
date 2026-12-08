@@ -37,19 +37,20 @@ class DriversModel:
         # (570 in plucky archive vs 550 in noble pc-kernel at time of writing).
         # for first pass, accept the matching version, if that's an option
 
-        # Components have the naming convention nvidia-$ver-{erd,uda}-{user,ko}
-        # erd are the Server drivers, uda are Desktop drivers.  Support the
-        # desktop ones for now.
+        # Components have the naming convention
+        # nvidia-$ver-{erd,uda}[-open]-{user,ko}.  erd are the Server drivers,
+        # uda are Desktop drivers.  Prefer uda over erd, and open within each
+        # branch.
 
         # Any variation of server and open driver is deliberately mapped to
-        # what we have.
+        # whichever components are available.
         for driver in sorted(self.deb_drivers, reverse=True):
             m = re.fullmatch("nvidia-driver-([0-9]+)(-server)?(-open)?", driver)
             if not m:
                 continue
             nvidia_driver_offered = True
             ver = m.group(1)
-            for branch in ("uda", "erd"):
+            for branch in ("uda-open", "uda", "erd-open", "erd"):
                 ko = f"nvidia-{ver}-{branch}-ko"
                 user = f"nvidia-{ver}-{branch}-user"
                 if ko in kernel_components and user in kernel_components:
@@ -58,7 +59,7 @@ class DriversModel:
         # if we don't match there, accept the newest reasonable version
         if nvidia_driver_offered:
             for component in sorted(kernel_components, reverse=True):
-                m = re.fullmatch("nvidia-([0-9]+)-([a-z]+)-ko", component)
+                m = re.fullmatch("nvidia-([0-9]+)-([a-z]+(?:-open)?)-ko", component)
                 if not m:
                     continue
                 ko = component
