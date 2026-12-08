@@ -65,6 +65,17 @@ class TestDriversModel(unittest.TestCase):
                 ["nvidia-driver-510-server-open"],
                 ["nvidia-510-erd-ko", "nvidia-510-erd-user"],
             ),
+            # match, prefer uda over erd when both are available
+            (
+                [
+                    "nvidia-510-erd-ko",
+                    "nvidia-510-erd-user",
+                    "nvidia-510-uda-ko",
+                    "nvidia-510-uda-user",
+                ],
+                ["nvidia-driver-510-server-open"],
+                ["nvidia-510-uda-ko", "nvidia-510-uda-user"],
+            ),
             # prefer "newer" based on a reversed sort
             (
                 [
