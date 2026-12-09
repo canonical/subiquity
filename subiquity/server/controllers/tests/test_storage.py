@@ -1335,6 +1335,29 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
         ):
             await self.ctrler.v2_core_boot_recovery_key_GET()
 
+    async def test_v2_core_boot_recovery_GET__wait_with_key_already_set(self):
+        self.ctrler.model = make_model()
+        self.ctrler.model.guided_configuration = mock.Mock(
+            capability=GuidedCapability.CORE_BOOT_ENCRYPTED
+        )
+        self.ctrler.model.set_core_boot_recovery_key("already-here")
+        self.assertEqual(
+            "already-here",
+            await self.ctrler.v2_core_boot_recovery_key_GET(wait=True),
+        )
+
+    async def test_v2_core_boot_recovery_GET__wait_blocks_until_set(self):
+        self.ctrler.model = make_model()
+        self.ctrler.model.guided_configuration = mock.Mock(
+            capability=GuidedCapability.CORE_BOOT_ENCRYPTED
+        )
+        # No key set yet: GET(wait=True) must block until one is generated.
+        task = asyncio.create_task(self.ctrler.v2_core_boot_recovery_key_GET(wait=True))
+        await asyncio.sleep(0)
+        self.assertFalse(task.done())
+        self.ctrler.model.set_core_boot_recovery_key("the-recovery-key")
+        self.assertEqual("the-recovery-key", await task)
+
     async def test_v2_core_boot_status_GET__no_tpm(self):
         self.ctrler.use_tpm = False
         self.ctrler.core_boot_data = None
