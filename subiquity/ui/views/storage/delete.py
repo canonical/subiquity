@@ -19,7 +19,7 @@ from gettext import ngettext
 from urwid import Text
 
 from subiquity.common.storage import labels
-from subiquitycore.ui.buttons import danger_btn, other_btn
+from subiquitycore.ui.buttons import cancel_btn, danger_btn, delete_btn
 from subiquitycore.ui.stretchy import Stretchy
 from subiquitycore.ui.table import TablePile, TableRow
 from subiquitycore.ui.utils import button_pile
@@ -88,13 +88,12 @@ class ConfirmDeleteStretchy(Stretchy):
         else:
             lines.append(Text(_("It is not formatted or mounted.")))
 
-        delete_btn = danger_btn(label=_("Delete"), on_press=self.confirm)
         widgets = lines + [
             Text(""),
             button_pile(
                 [
-                    delete_btn,
-                    other_btn(label=_("Cancel"), on_press=self.cancel),
+                    delete_btn(on_press=self.confirm),
+                    cancel_btn(on_press=self.cancel),
                 ]
             ),
         ]
@@ -154,14 +153,13 @@ class ConfirmReformatStretchy(Stretchy):
             ]
             # XXX summarize partitions here?
 
-        delete_btn = danger_btn(label=_("Reformat"), on_press=self.confirm)
         widgets = [
             Text("\n".join(lines)),
             Text(""),
             button_pile(
                 [
-                    delete_btn,
-                    other_btn(label=_("Cancel"), on_press=self.cancel),
+                    danger_btn(label=_("Reformat"), on_press=self.confirm),
+                    cancel_btn(on_press=self.cancel),
                 ]
             ),
         ]

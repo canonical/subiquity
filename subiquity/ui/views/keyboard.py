@@ -88,7 +88,7 @@ class AutoDetectIntro(AutoDetectBase):
                 button_pile(
                     [
                         ok_btn(on_press=self.ok),
-                        ok_btn(label=_("Cancel"), on_press=self.cancel),
+                        cancel_btn(on_press=self.cancel),
                     ]
                 ),
             ]
