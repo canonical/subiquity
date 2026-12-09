@@ -72,6 +72,7 @@ from subiquity.common.types.storage import (
     CoreBootFixActionArgs,
     CoreBootFixActionWithArgs,
     CoreBootFixEncryptionSupport,
+    CoreBootStatus,
     Disk,
     EntropyResponse,
     FirmwareType,
@@ -1974,6 +1975,13 @@ class StorageController(SubiquityController, StorageManipulator):
             min_entropy_bits=result.value.min_entropy_bits,
             optimal_entropy_bits=result.value.optimal_entropy_bits,
             failure_reasons=[reason.value for reason in result.value.reasons],
+        )
+
+    async def v2_core_boot_status_GET(self) -> CoreBootStatus:
+        """Return whether the install uses TPM-backed core-boot encryption."""
+        return CoreBootStatus(
+            use_tpm=self.use_tpm,
+            use_snapd_install_api=self.use_snapd_install_api(),
         )
 
     async def v2_core_boot_recovery_key_GET(self) -> str:

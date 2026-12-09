@@ -74,6 +74,7 @@ from subiquity.common.types.storage import (
     CoreBootEncryptionFeature,
     CoreBootEncryptionRequirement,
     CoreBootFixEncryptionSupport,
+    CoreBootStatus,
     Disk,
     EntropyResponse,
     GuidedChoiceV2,
@@ -403,6 +404,12 @@ class API:
                     confirm that the pin or passphrase is suitable prior to
                     configuring CORE_BOOT_ENCRYPTED, and may use it in other
                     scenarios."""
+
+            class core_boot_status:
+                def GET() -> CoreBootStatus:
+                    """Return whether the install uses the snapd core-boot
+                    install API and, if so, whether TPM-backed encryption
+                    is in use."""
 
             class core_boot_recovery_key:
                 @redacted_response
