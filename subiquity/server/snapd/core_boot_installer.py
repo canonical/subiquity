@@ -116,7 +116,8 @@ class CoreBootInstaller:
 
         return result.recovery_key
 
-    async def target_preseed(self, target: pathlib.Path) -> None:
+    @with_context(description="preseeding snaps")
+    async def target_preseed(self, target: pathlib.Path, *, context) -> None:
         async with AsyncExitStack() as es:
             # Bind-mount required filesystems
             # Some of these might already be mounted by curtin, but
