@@ -115,7 +115,7 @@ class StorageManipulator:
             return
         for sv in list(fs._subvolumes):
             self.model.remove_subvolume(sv)
-        for mount in fs.mounts():
+        for mount in list(fs.mounts()):
             self.delete_mount(mount)
         self.model.remove_filesystem(fs)
 
@@ -520,7 +520,7 @@ class StorageManipulator:
                 elif self.model.firmware_type == FirmwareType.UEFI:
                     if p.fs():
                         if p.fs().is_mounted():
-                            for mount in p.fs().mounts():
+                            for mount in list(p.fs().mounts()):
                                 self.delete_mount(mount)
                             remount = True
                         if not p.fs().preserve and p.original_fstype():

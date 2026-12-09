@@ -1396,7 +1396,7 @@ class Filesystem:
         be mounted several times (e.g. subvol=@ at / and subvol=@home at
         /home), so this returns them all; use primary_mount_path where one
         path is needed."""
-        return list(self._mounts)
+        return self._mounts
 
     def is_mounted(self) -> bool:
         return bool(self._mounts)
