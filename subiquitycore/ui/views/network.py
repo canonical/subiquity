@@ -280,7 +280,7 @@ class NetworkView(BaseView):
         self.buttons = button_pile(
             [
                 done_btn("TBD", on_press=self.done),  # See _route_watcher
-                back_btn(_("Back"), on_press=self.cancel),
+                back_btn(on_press=self.cancel),
             ]
         )
         self.bottom = Pile(

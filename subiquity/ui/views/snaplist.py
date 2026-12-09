@@ -293,7 +293,7 @@ class FetchingFailed(WidgetWrap):
         # 12    34
         self.width = len(text) + 4
         retry = other_btn(label=_("Try again"), on_press=self.load)
-        cancel = cancel_btn(label=_("Cancel"), on_press=self.close)
+        cancel = cancel_btn(on_press=self.close)
         super().__init__(
             LineBox(
                 Pile(
