@@ -13,6 +13,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import asyncio
 import collections
 import copy
 import enum
@@ -1727,6 +1728,10 @@ class StorageModel:
         # snapd grows support for multiple encrypted devices, we will need to
         # find a better way.
         self.core_boot_recovery_key: Optional[RecoveryKeyHandler] = None
+        # An event that is set when the TPM/FDE recovery key becomes
+        # available (see set_core_boot_recovery_key). It is awaited by the
+        # v2_core_boot_recovery_key endpoint when called with wait=True.
+        self._core_boot_recovery_key_event = asyncio.Event()
         self.reset()
 
     def reset(self):
@@ -1740,6 +1745,7 @@ class StorageModel:
         self.grub = None
         self.guided_configuration = None
         self.core_boot_recovery_key = None
+        self._core_boot_recovery_key_event.clear()
 
     def get_orig_model(self):
         # The purpose of this is to be able to answer arbitrary questions about
@@ -2733,10 +2739,16 @@ class StorageModel:
                 dm_crypt.recovery_key.generate()
 
     def set_core_boot_recovery_key(self, key: str) -> None:
+        """Store the recovery key and unblock waiters (the event is set)."""
         self.core_boot_recovery_key = RecoveryKeyHandler(
             live_location=None, backup_location=None
         )
         self.core_boot_recovery_key._key = key
+        self._core_boot_recovery_key_event.set()
+
+    async def wait_for_core_boot_recovery_key(self) -> None:
+        """Block until set_core_boot_recovery_key has been called."""
+        await self._core_boot_recovery_key_event.wait()
 
     def expose_recovery_keys(self) -> None:
         for dm_crypt in self.all_dm_crypts():
