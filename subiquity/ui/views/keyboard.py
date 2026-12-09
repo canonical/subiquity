@@ -87,7 +87,7 @@ class AutoDetectIntro(AutoDetectBase):
                 Text(""),
                 button_pile(
                     [
-                        ok_btn(label=_("OK"), on_press=self.ok),
+                        ok_btn(on_press=self.ok),
                         ok_btn(label=_("Cancel"), on_press=self.cancel),
                     ]
                 ),
@@ -128,7 +128,7 @@ another layout or run the automated detection again.
                 Text("%*s: %s" % (width, layout_text, self.layout.name)),
                 Text("%*s: %s" % (width, var_text, self.variant.name)),
                 Text(_(self.postamble)),
-                button_pile([ok_btn(label=_("OK"), on_press=self.ok)]),
+                button_pile([ok_btn(on_press=self.ok)]),
             ]
         )
 
@@ -345,8 +345,8 @@ class ToggleQuestion(Stretchy):
             Text(""),
             button_pile(
                 [
-                    ok_btn(label=_("OK"), on_press=self.ok),
-                    cancel_btn(label=_("Cancel"), on_press=self.cancel),
+                    ok_btn(on_press=self.ok),
+                    cancel_btn(on_press=self.cancel),
                 ]
             ),
         ]

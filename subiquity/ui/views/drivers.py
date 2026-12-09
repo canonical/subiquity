@@ -105,7 +105,7 @@ class DriversView(BaseView):
             Text(""),
             self.spinner,
         ]
-        self.back_btn = back_btn(_("Back"), on_press=lambda sender: self.cancel())
+        self.back_btn = back_btn(on_press=lambda sender: self.cancel())
         self._w = screen(rows, [self.back_btn])
         run_bg_task(self._wait(install))
         self.status = DriversViewStatus.WAITING
@@ -141,7 +141,7 @@ class DriversView(BaseView):
             rows.extend(self.search_later)
 
         self.cont_btn = ok_btn(_("Continue"), on_press=lambda sender: self.done(False))
-        self.back_btn = back_btn(_("Back"), on_press=lambda sender: self.cancel())
+        self.back_btn = back_btn(on_press=lambda sender: self.cancel())
         self._w = screen(rows, [self.cont_btn, self.back_btn])
         self.status = DriversViewStatus.NO_DRIVERS
 
