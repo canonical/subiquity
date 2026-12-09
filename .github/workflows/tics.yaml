@@ -28,7 +28,7 @@ jobs:
           make coverage
 
       - name: Run TICS analysis with github-action
-        uses: tiobe/tics-github-action@48afe561ae55edd1e1ec484505dba636e90ba0a6  # v4.1.0
+        uses: tiobe/tics-github-action@ef5606b61f5cf77831ea000680ed1dfad34ceff3  # v4.2.0
         with:
           mode: qserver
           project: subiquity
