@@ -46,6 +46,7 @@ from subiquity.common.types.storage import (
     CoreBootFixActionWithArgs,
     CoreBootFixActionWithCategoryAndArgs,
     CoreBootFixEncryptionSupport,
+    CoreBootStatus,
     EntropyResponse,
     FirmwareType,
     Gap,
@@ -1333,6 +1334,24 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
             StorageInvalidUsageError, "recovery key is not yet available"
         ):
             await self.ctrler.v2_core_boot_recovery_key_GET()
+
+    async def test_v2_core_boot_status_GET__no_tpm(self):
+        self.ctrler.use_tpm = False
+        self.ctrler.core_boot_data = None
+        result = await self.ctrler.v2_core_boot_status_GET()
+        self.assertEqual(
+            CoreBootStatus(use_tpm=False, use_snapd_install_api=False),
+            result,
+        )
+
+    async def test_v2_core_boot_status_GET__tpm(self):
+        self.ctrler.use_tpm = True
+        self.ctrler.core_boot_data = mock.Mock()
+        result = await self.ctrler.v2_core_boot_status_GET()
+        self.assertEqual(
+            CoreBootStatus(use_tpm=True, use_snapd_install_api=True),
+            result,
+        )
 
     @parameterized.expand(
         (

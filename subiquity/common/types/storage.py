@@ -443,6 +443,14 @@ class StorageResponseV2:
     requirements: Optional[List[StorageRequirementStatus]] = None
 
 
+@attr.s(auto_attribs=True)
+class CoreBootStatus:
+    """Whether the install uses the snapd core-boot install API and TPM."""
+
+    use_tpm: bool
+    use_snapd_install_api: bool
+
+
 class SizingPolicy(enum.Enum):
     SCALED = enum.auto()
     ALL = enum.auto()
