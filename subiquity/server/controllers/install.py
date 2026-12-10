@@ -170,7 +170,7 @@ class InstallController(SubiquityController):
         }
 
     @with_context(description="umounting /target dir")
-    async def unmount_target(self, *, target, context):
+    async def unmount_target(self, target, *, context):
         await run_curtin_command(
             self.app, context, "unmount", "-t", target, private_mounts=False
         )
@@ -287,7 +287,7 @@ class InstallController(SubiquityController):
             # NOTE In ubuntu-drivers, this is done in a single call to apt-get
             # install.
             for pkg in self.model.oem.metapkgs:
-                await self.install_package(package=pkg.name, context=ctx)
+                await self.install_package(pkg.name, context=ctx)
 
             if not self.model.network.has_network:
                 return
@@ -314,7 +314,7 @@ class InstallController(SubiquityController):
             # NOTE In ubuntu-drivers, this is done in a single call to
             # apt-get install.
             for pkg in self.model.oem.metapkgs:
-                await self.install_package(package=pkg.name)
+                await self.install_package(pkg.name)
 
         if not self.model.oem.metapkgs:
             return
@@ -677,7 +677,7 @@ class InstallController(SubiquityController):
 
             if self.model.target is not None:
                 if os.path.exists(self.model.target):
-                    await self.unmount_target(target=self.model.target, context=context)
+                    await self.unmount_target(self.model.target, context=context)
 
             await self.curtin_install(source=for_install_path, context=context)
 
@@ -804,7 +804,7 @@ class InstallController(SubiquityController):
                             package.name,
                         )
                         continue
-                    await self.install_package(package=package.name, context=context)
+                    await self.install_package(package.name, context=context)
         finally:
             await self.configure_cloud_init(context=context)
 
@@ -863,7 +863,7 @@ class InstallController(SubiquityController):
         return await self.app.base_model.target_packages()
 
     @with_context(name="install_{package}", description="installing {package}")
-    async def install_package(self, *, package, context):
+    async def install_package(self, package, *, context):
         """Attempt to download the package up-to three times, then install it."""
         for attempt, attempts_remaining in enumerate(reversed(range(3))):
             try:
