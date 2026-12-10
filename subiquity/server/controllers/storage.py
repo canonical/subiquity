@@ -769,7 +769,7 @@ class StorageController(SubiquityController, StorageManipulator):
             self._variation_info[name] = info
 
     @with_context()
-    async def apply_autoinstall_config(self, context=None):
+    async def apply_autoinstall_config(self, *, context=None):
         await self._start_task
         await self._probe_task.wait()
         await self._probe_firmware_task.wait()
@@ -2145,7 +2145,7 @@ class StorageController(SubiquityController, StorageManipulator):
         await self._probe_task.task
 
     @with_context(name="probe_once", description="restricted={restricted}")
-    async def _probe_once(self, *, context, restricted):
+    async def _probe_once(self, *, restricted, context):
         if restricted:
             probe_types = {"blockdev", "filesystem", "nvme"}
             fname = "probe-data-restricted.json"
@@ -2191,7 +2191,7 @@ class StorageController(SubiquityController, StorageManipulator):
             try:
                 start = time.time()
                 await self._probe_once_task.start(
-                    context=context, restricted=restricted
+                    restricted=restricted, context=context
                 )
                 # We wait on the task directly here, not
                 # self._probe_once_task.wait as if _probe_once_task
@@ -2500,7 +2500,7 @@ class StorageController(SubiquityController, StorageManipulator):
             raise ValueError(f"Unknown layout mode {mode}")
 
     @with_context()
-    async def convert_autoinstall_config(self, context=None):
+    async def convert_autoinstall_config(self, *, context=None):
         assert self.ai_data is not None
         # Log disabled to prevent LUKS password leak
         # log.debug("self.ai_data = %s", self.ai_data)

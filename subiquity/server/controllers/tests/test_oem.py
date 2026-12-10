@@ -67,7 +67,7 @@ Ubuntu-Oem-Kernel-Flavour: default
         ):
             self.assertFalse(
                 await self.controller.wants_oem_kernel(
-                    "oem-somerville-tentacool-meta", context=None, overlay=Mock()
+                    "oem-somerville-tentacool-meta", overlay=Mock(), context=None
                 )
             )
 
@@ -110,7 +110,7 @@ Ubuntu-Oem-Kernel-Flavour: oem
         ):
             self.assertTrue(
                 await self.controller.wants_oem_kernel(
-                    "oem-sutton-balint-meta", context=None, overlay=Mock()
+                    "oem-sutton-balint-meta", overlay=Mock(), context=None
                 )
             )
 

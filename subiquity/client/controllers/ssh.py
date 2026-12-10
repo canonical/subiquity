@@ -92,7 +92,7 @@ class SSHController(SubiquityTuiController):
         self._fetch_task.cancel()
 
     @with_context(name="ssh_import_id", description="{ssh_import_id}")
-    async def _fetch_ssh_keys(self, *, context, ssh_import_id):
+    async def _fetch_ssh_keys(self, *, ssh_import_id, context):
         response: SSHFetchIdResponse = await self.endpoint.fetch_id.GET(ssh_import_id)
 
         if response.status == SSHFetchIdStatus.IMPORT_ERROR:

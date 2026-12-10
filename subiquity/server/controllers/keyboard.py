@@ -187,7 +187,7 @@ class KeyboardController(SubiquityController):
         self.model.setting = setting
 
     @with_context()
-    async def apply_autoinstall_config(self, context):
+    async def apply_autoinstall_config(self, *, context):
         if self.needs_set_keyboard:
             await self.set_keyboard()
 
@@ -258,7 +258,7 @@ class KeyboardController(SubiquityController):
         await self._run_gui_command(gsettings, **kwargs)
 
     @with_context(description="configuring keyboard")
-    async def setup_target(self, context):
+    async def setup_target(self, *, context):
         await run_curtin_command(
             self.app,
             context,

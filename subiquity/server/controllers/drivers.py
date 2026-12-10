@@ -94,7 +94,7 @@ class DriversController(SubiquityController):
         self._list_drivers_task = asyncio.create_task(self._list_drivers())
 
     @with_context()
-    async def _list_drivers(self, context):
+    async def _list_drivers(self, *, context):
         with context.child("wait_apt"):
             await self._wait_apt.wait()
         # The APT_CONFIGURED event (which unblocks _wait_apt.wait) is sent

@@ -97,7 +97,7 @@ class ShutdownController(SubiquityController):
             )
 
     @with_context()
-    async def copy_logs_to_target(self, context):
+    async def copy_logs_to_target(self, *, context):
         if self.opts.dry_run and "copy-logs-fail" in self.app.debug_flags:
             raise PermissionError()
         if self.app.controllers.Storage.reset_partition_only:
@@ -129,7 +129,7 @@ class ShutdownController(SubiquityController):
             log.exception("saving journal failed")
 
     @with_context(description="mode={self.mode.name}")
-    async def shutdown(self, context):
+    async def shutdown(self, *, context):
         await self.app.hub.abroadcast(InstallerChannels.PRE_SHUTDOWN)
         # As PRE_SHUTDOWN is supposed to be as close as possible to the
         # shutdown, we probably don't want additional logic in between.

@@ -52,8 +52,8 @@ class TestCoreBootInstaller(IsolatedAsyncioTestCase):
         ) as m_post:
             installer = CoreBootInstaller(self.app, data)
             await installer.setup_encryption(
-                context=mock.MagicMock(),
                 apply_encrypted_devices=mock.Mock(),
+                context=mock.MagicMock(),
             )
 
         # post_and_wait is called as:
@@ -185,8 +185,8 @@ class TestCoreBootInstaller(IsolatedAsyncioTestCase):
         with mock.patch.object(snapdapi, "post_and_wait") as mock_post:
             installer = CoreBootInstaller(self.app, data)
             await installer.finish_install(
-                context=mock.MagicMock(),
                 kernel_components=["nvidia-510-uda-ko", "nvidia-510-uda-user"],
+                context=mock.MagicMock(),
             )
         mock_post.assert_called_once()
 

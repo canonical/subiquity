@@ -93,7 +93,7 @@ class RefreshController(SubiquityController):
         self.check_task.start_sync()
 
     @with_context()
-    async def apply_autoinstall_config(self, context, index=1):
+    async def apply_autoinstall_config(self, index=1, *, context):
         if not self.active:
             return
         try:
@@ -110,7 +110,7 @@ class RefreshController(SubiquityController):
             await asyncio.sleep(0.1)
 
     @with_context()
-    async def configure_snapd(self, context):
+    async def configure_snapd(self, *, context):
         # Fetch information about snap from snapd. If the snap channel
         # to follow has been set on the kernel command line or
         # autoinstall data, switch to that. If the snap channel being
@@ -188,7 +188,7 @@ class RefreshController(SubiquityController):
             self.check_task.start_sync()
 
     @with_context()
-    async def check_for_update(self, context):
+    async def check_for_update(self, *, context):
         await asyncio.shield(self.configure_task)
         if self.app.updated:
             context.description = "not offered update when already updated"
@@ -216,7 +216,7 @@ class RefreshController(SubiquityController):
         self.status.availability = RefreshCheckState.UNAVAILABLE
 
     @with_context()
-    async def start_update(self, context):
+    async def start_update(self, *, context):
         try:
             change_id = await self.app.snapdapi.v2.snaps[self.snap_name].POST(
                 SnapActionRequest(action=SnapAction.REFRESH, ignore_running=True)

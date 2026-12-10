@@ -130,7 +130,7 @@ class OEMController(SubiquityController):
         return True
 
     @with_context()
-    async def load_metapackages_list(self, context) -> None:
+    async def load_metapackages_list(self, *, context) -> None:
         with context.child("wait_confirmation"):
             await self._wait_confirmation.wait()
         # In normal scenarios, the confirmation event comes after the
@@ -172,7 +172,7 @@ class OEMController(SubiquityController):
                         OEMMetaPkg(
                             name=name,
                             wants_oem_kernel=await self.wants_oem_kernel(
-                                name, context=context, overlay=d
+                                name, overlay=d, context=context
                             ),
                         )
                         for name in metapkgs
@@ -226,7 +226,7 @@ install.
                 raise AutoinstallError(msg)
 
     @with_context()
-    async def apply_autoinstall_config(self, context) -> None:
+    async def apply_autoinstall_config(self, *, context) -> None:
         await self.load_metapkgs_task
         await self.ensure_no_kernel_conflict()
 

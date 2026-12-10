@@ -170,7 +170,7 @@ class InstallController(SubiquityController):
         }
 
     @with_context(description="umounting /target dir")
-    async def unmount_target(self, *, context, target):
+    async def unmount_target(self, *, target, context):
         await run_curtin_command(
             self.app, context, "unmount", "-t", target, private_mounts=False
         )
@@ -226,12 +226,13 @@ class InstallController(SubiquityController):
     @with_context(description="executing curtin install {name} step")
     async def run_curtin_step(
         self,
-        context,
         name: str,
         stages: List[str],
         config_file: Path,
         source: Optional[str],
         config: Dict[str, Any],
+        *,
+        context,
     ):
         """Run a curtin install step."""
         self.app.note_file_for_apport(
@@ -343,7 +344,7 @@ class InstallController(SubiquityController):
             await install_oem_metapackages(child)
 
     @with_context(description="installing system", level="INFO", childlevel="DEBUG")
-    async def curtin_install(self, *, context, source):
+    async def curtin_install(self, *, source, context):
         if self.app.opts.dry_run:
             root = Path(self.app.opts.output_base)
         else:
@@ -369,12 +370,12 @@ class InstallController(SubiquityController):
             filename = f"subiquity-{name.replace(' ', '-')}.conf"
             merge_config(config, copy.deepcopy(step_config))
             await self.run_curtin_step(
-                context=context,
                 name=name,
                 stages=stages,
                 config_file=config_dir / filename,
                 source=source,
                 config=config,
+                context=context,
             )
 
         await run_curtin_step(name="initial", stages=[], step_config={})
@@ -401,8 +402,8 @@ class InstallController(SubiquityController):
                     self.app, storage_controller.core_boot_data
                 )
                 await installer.setup_encryption(
-                    context=context,
                     apply_encrypted_devices=storage_controller.apply_encrypted_devices,
+                    context=context,
                 )
             await run_curtin_step(
                 name="formatting",
@@ -494,7 +495,7 @@ class InstallController(SubiquityController):
             )
             new_casper_uuid = await self.adjust_rp(rp, mp)
             await self.configure_rp_boot(
-                context=context, rp=rp, casper_uuid=new_casper_uuid
+                rp=rp, casper_uuid=new_casper_uuid, context=context
             )
         else:
             await self.maybe_configure_existing_rp_boot(context=context)
@@ -552,7 +553,7 @@ class InstallController(SubiquityController):
         return new_casper_uuid
 
     @with_context(description="configuring grub menu entry for factory reset")
-    async def configure_rp_boot_grub(self, context, rp: Partition):
+    async def configure_rp_boot_grub(self, rp: Partition, *, context):
         # Add a grub menu entry to boot from the RP
         cp = await self.app.command_runner.run(
             ["lsblk", "-n", "-o", "UUID", rp.path], capture=True
@@ -579,7 +580,7 @@ class InstallController(SubiquityController):
 
     async def configure_rp_boot(self, context, rp: Partition, casper_uuid: str):
         if self.model.target is not None and not self.opts.dry_run:
-            await self.configure_rp_boot_grub(context=context, rp=rp)
+            await self.configure_rp_boot_grub(rp=rp, context=context)
 
     async def maybe_configure_existing_rp_boot(self, context):
         # We are not creating a reset partition here if we are running
@@ -602,7 +603,7 @@ class InstallController(SubiquityController):
         if casper_uuid is None:
             # This also shouldn't happen, but, again, don't crash.
             return
-        await self.configure_rp_boot(context=context, rp=rp, casper_uuid=casper_uuid)
+        await self.configure_rp_boot(rp=rp, casper_uuid=casper_uuid, context=context)
 
     @with_context(description="creating fstab")
     async def create_core_boot_classic_fstab(self, *, context):
@@ -676,9 +677,9 @@ class InstallController(SubiquityController):
 
             if self.model.target is not None:
                 if os.path.exists(self.model.target):
-                    await self.unmount_target(context=context, target=self.model.target)
+                    await self.unmount_target(target=self.model.target, context=context)
 
-            await self.curtin_install(context=context, source=for_install_path)
+            await self.curtin_install(source=for_install_path, context=context)
 
             self.app.update_state(ApplicationState.WAITING)
 
@@ -803,7 +804,7 @@ class InstallController(SubiquityController):
                             package.name,
                         )
                         continue
-                    await self.install_package(context=context, package=package.name)
+                    await self.install_package(package=package.name, context=context)
         finally:
             await self.configure_cloud_init(context=context)
 
@@ -819,7 +820,8 @@ class InstallController(SubiquityController):
                 key = await installer.fetch_core_boot_recovery_key()
                 storage_controller.model.set_core_boot_recovery_key(key)
             await installer.finish_install(
-                context=context, kernel_components=self.kernel_components()
+                kernel_components=self.kernel_components(),
+                context=context,
             )
             await installer.target_preseed(
                 target=Path(self.model.target), context=context
@@ -840,7 +842,7 @@ class InstallController(SubiquityController):
             if self.model.network.has_network:
                 self.app.update_state(ApplicationState.UU_RUNNING)
                 policy = self.model.updates.updates
-                await self.run_unattended_upgrades(context=context, policy=policy)
+                await self.run_unattended_upgrades(policy=policy, context=context)
             await self.restore_apt_config(context=context)
         if self.model.active_directory.do_join:
             hostname = self.model.identity.hostname
@@ -853,15 +855,15 @@ class InstallController(SubiquityController):
         self.model.storage.copy_artifacts_to_target()
 
     @with_context(description="configuring cloud-init")
-    async def configure_cloud_init(self, context):
+    async def configure_cloud_init(self, *, context):
         await run_in_thread(self.model.configure_cloud_init)
 
     @with_context(description="calculating extra packages to install")
-    async def get_target_packages(self, context) -> List[TargetPkg]:
+    async def get_target_packages(self, *, context) -> List[TargetPkg]:
         return await self.app.base_model.target_packages()
 
     @with_context(name="install_{package}", description="installing {package}")
-    async def install_package(self, *, context, package):
+    async def install_package(self, *, package, context):
         """Attempt to download the package up-to three times, then install it."""
         for attempt, attempts_remaining in enumerate(reversed(range(3))):
             try:
@@ -900,12 +902,12 @@ class InstallController(SubiquityController):
             )
 
     @with_context(description="restoring apt configuration")
-    async def restore_apt_config(self, context):
+    async def restore_apt_config(self, *, context):
         configurer = self.app.controllers.Mirror.final_apt_configurer
         await configurer.deconfigure(context, self.tpath())
 
     @with_context(description="downloading and installing {policy} updates")
-    async def run_unattended_upgrades(self, context, policy):
+    async def run_unattended_upgrades(self, policy, *, context):
         if self.app.opts.dry_run:
             aptdir = self.tpath("tmp")
         else:

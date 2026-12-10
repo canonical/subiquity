@@ -73,8 +73,9 @@ class CoreBootInstaller:
     @with_context(description="configuring TPM-backed full disk encryption")
     async def setup_encryption(
         self,
-        context,
         apply_encrypted_devices: Callable[[dict[snapdtypes.Role, str]], None],
+        *,
+        context,
     ) -> None:
         label = self.data.info.label
         kwargs = dict(
@@ -151,7 +152,7 @@ class CoreBootInstaller:
             )
 
     @with_context(description="making system bootable")
-    async def finish_install(self, context, kernel_components: list[str]) -> None:
+    async def finish_install(self, kernel_components: list[str], *, context) -> None:
         log.debug(f"finish_install: {kernel_components=}")
         label = self.data.info.label
         kernels = self.data.info.system.model.snaps_of_type(

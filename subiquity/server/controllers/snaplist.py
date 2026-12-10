@@ -98,7 +98,7 @@ class SnapdSnapInfoLoader:
                 await task
 
     @with_context(name="list")
-    async def _load_list(self, context=None):
+    async def _load_list(self, *, context=None):
         try:
             result = await self.snapd.get("v2/find", section=self.store_section)
         except requests.exceptions.RequestException:
@@ -110,7 +110,7 @@ class SnapdSnapInfoLoader:
             self.main_task.cancel()
 
     @with_context(name="fetch/{snap.name}")
-    async def _fetch_info_for_snap(self, snap, context=None):
+    async def _fetch_info_for_snap(self, snap, *, context=None):
         try:
             data = await self.snapd.get("v2/find", name=snap.name)
         except requests.exceptions.RequestException:

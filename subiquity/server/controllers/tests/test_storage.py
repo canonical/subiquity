@@ -673,20 +673,20 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
                 m_fix_action.assert_not_awaited()
 
     async def test_probe_restricted(self):
-        await self.ctrler._probe_once(context=None, restricted=True)
+        await self.ctrler._probe_once(restricted=True, context=None)
         expected = {"blockdev", "filesystem", "nvme"}
         self.app.prober.get_storage.assert_called_with(expected)
 
     async def test_probe_os_prober_false(self):
         self.app.opts.use_os_prober = False
-        await self.ctrler._probe_once(context=None, restricted=False)
+        await self.ctrler._probe_once(restricted=False, context=None)
         actual = self.app.prober.get_storage.call_args.args[0]
         self.assertTrue({"defaults"} <= actual)
         self.assertNotIn("os", actual)
 
     async def test_probe_os_prober_true(self):
         self.app.opts.use_os_prober = True
-        await self.ctrler._probe_once(context=None, restricted=False)
+        await self.ctrler._probe_once(restricted=False, context=None)
         actual = self.app.prober.get_storage.call_args.args[0]
         self.assertTrue({"defaults", "os"} <= actual)
 
@@ -3710,8 +3710,8 @@ class TestCoreBootInstallMethods(IsolatedAsyncioTestCase):
                 },
             )
             await installer.setup_encryption(
-                context=self.ctrler.context,
                 apply_encrypted_devices=self.ctrler.apply_encrypted_devices,
+                context=self.ctrler.context,
             )
 
         # setup_encryption mutates the filesystem model objects to
@@ -3724,7 +3724,7 @@ class TestCoreBootInstallMethods(IsolatedAsyncioTestCase):
             snapdapi, "post_and_wait", new_callable=mock.AsyncMock
         ) as mocked:
             await installer.finish_install(
-                context=self.ctrler.context, kernel_components=[]
+                kernel_components=[], context=self.ctrler.context
             )
         mocked.assert_called_once()
         [call] = mocked.mock_calls

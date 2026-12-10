@@ -49,7 +49,7 @@ class ProxyController(SubiquityController):
             self._set_task = self.app.hub.broadcast(InstallerChannels.NETWORK_PROXY_SET)
 
     @with_context()
-    async def apply_autoinstall_config(self, context=None):
+    async def apply_autoinstall_config(self, *, context=None):
         if self._set_task is not None:
             await self._set_task
 
