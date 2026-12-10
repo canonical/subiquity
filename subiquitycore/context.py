@@ -153,16 +153,16 @@ def with_context(name=None, description="", **context_kw):
             return kw
 
         @functools.wraps(meth)
-        def decorated_sync(self, **kw):
+        def decorated_sync(self, *args, **kw):
             kw = convargs(self, kw)
             with kw["context"]:
-                return meth(self, **kw)
+                return meth(self, *args, **kw)
 
         @functools.wraps(meth)
-        async def decorated_async(self, **kw):
+        async def decorated_async(self, *args, **kw):
             kw = convargs(self, kw)
             with kw["context"]:
-                return await meth(self, **kw)
+                return await meth(self, *args, **kw)
 
         if inspect.iscoroutinefunction(meth):
             return decorated_async
