@@ -48,6 +48,7 @@ class VM:
         memory_GiB=4,
         disk_sizes_GiB=[10],
         cloud_config=None,
+        qemu_connection=None,
     ):
         self.vmm = vmm
         self.firmware = firmware
@@ -57,6 +58,10 @@ class VM:
         self.parent_tempdir = vmm.tempdir
         self.live_boot = True
         self.ip = None
+        self.qemu_connection = qemu_connection
+
+    def virsh(self, *args, **kwargs):
+        return _virsh(*args, qemu_connection=self.qemu_connection, **kwargs)
 
     def __enter__(self):
         self.exit_stack = es = contextlib.ExitStack()
@@ -110,7 +115,7 @@ class VM:
         start the VM again, and wait for SSH to be available.
         """
         self._poweroff()
-        _virsh(["start", self.domain], stdout=DEVNULL)
+        self.virsh(["start", self.domain], stdout=DEVNULL)
         self._wait_for_poweron()
         self._wait_for_ip()
         self._wait_for_ssh()
@@ -204,8 +209,13 @@ class VM:
         self.empty = self.tempdir / "meta-data"
         self.empty.touch()
 
+        connection = []
+        if self.qemu_connection is not None:
+            connection = ["--connect", self.qemu_connection]
+
         cmd = [
             "virt-install",
+            *connection,
             "--os-variant",
             "ubuntu-lts-latest",
             "--name",
@@ -270,7 +280,7 @@ class VM:
 
         finally:
             try:
-                _virsh(["destroy", self.domain], check=False)
+                self.virsh(["destroy", self.domain], check=False)
 
             finally:
                 undefine = [
@@ -279,7 +289,7 @@ class VM:
                     "--remove-all-storage",
                     "--nvram",
                 ]
-                _virsh(undefine, stdout=DEVNULL)
+                self.virsh(undefine, stdout=DEVNULL)
 
     def _collect_logs(self, label, dest):
         self.ssh(
@@ -303,7 +313,7 @@ class VM:
         return _runcmd(cmd, stdout=PIPE, stderr=DEVNULL, check=check)
 
     def _get_ip(self) -> Optional[str]:
-        sp = _virsh(["domifaddr", self.domain], stdout=PIPE, check=False)
+        sp = self.virsh(["domifaddr", self.domain], stdout=PIPE, check=False)
         if sp.returncode != 0:
             return None
         for line in sp.stdout.decode().splitlines():
@@ -403,7 +413,7 @@ class VM:
 
     def _wait_for_domstate(self, expected):
         def check_domstate() -> bool:
-            sp = _virsh(["domstate", self.domain], stdout=PIPE)
+            sp = self.virsh(["domstate", self.domain], stdout=PIPE)
             return expected == sp.stdout.decode().splitlines()[0]
 
         self._retry_fn(check_domstate, f"domain {expected}")
@@ -419,7 +429,7 @@ class VM:
             self.ssh(["sudo", "touch", REBOOT_HOLD_RELEASE_SENTINEL_FILE])
             self.live_boot = False
         else:
-            _virsh(["shutdown", self.domain], stdout=DEVNULL)
+            self.virsh(["shutdown", self.domain], stdout=DEVNULL)
         self._wait_for_poweroff()
 
     def _curtin_cmd(self) -> Sequence[str]:
@@ -507,5 +517,9 @@ def _runcmd(cmd, check=True, **kwargs) -> CompletedProcess:
     return subprocess.run(cmd, check=check, **kwargs)
 
 
-def _virsh(cmd, **kwargs):
-    return _runcmd(["virsh", "--connect", "qemu:///system"] + cmd, **kwargs)
+def _virsh(cmd, *, qemu_connection=None, **kwargs):
+    connection = []
+    if qemu_connection is not None:
+        connection = ["--connect", qemu_connection]
+
+    return _runcmd(["virsh"] + connection + cmd, **kwargs)
