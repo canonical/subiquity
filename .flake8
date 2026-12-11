@@ -1,6 +1,6 @@
 [flake8]
-# gettext inserts _ into builtin path.
-builtins = _
+# gettext inserts _ and N_ into the builtin path.
+builtins = _,N_
 # black shoots for 88 characters but sometimes goes with longer
 max-line-length = 100
 extend-ignore = E203
