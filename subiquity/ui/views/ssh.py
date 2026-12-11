@@ -182,7 +182,7 @@ class FetchingSSHKeys(WidgetWrap):
         self.spinner = Spinner(style="dots", app=self.parent.controller.app)
         self.spinner.start()
         text = _("Fetching SSH keys...")
-        button = cancel_btn(label=_("Cancel"), on_press=self.cancel)
+        button = cancel_btn(on_press=self.cancel)
         # | text |
         # 12    34
         self.width = len(text) + 4

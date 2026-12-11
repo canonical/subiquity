@@ -510,8 +510,8 @@ class StorageView(BaseView):
 
         return [
             self.done_btn,
-            reset_btn(_("Reset"), on_press=self.reset),
-            back_btn(_("Back"), on_press=self.cancel),
+            reset_btn(on_press=self.reset),
+            back_btn(on_press=self.cancel),
         ]
 
     def refresh_model_inputs(self):

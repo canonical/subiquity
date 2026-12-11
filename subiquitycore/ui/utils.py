@@ -368,7 +368,7 @@ class LoadingDialog(WidgetWrap):
         ]
         if task_to_cancel is not None:
             self.task_to_cancel = task_to_cancel
-            cancel = cancel_btn(label=_("Cancel"), on_press=self.close)
+            cancel = cancel_btn(on_press=self.close)
             widgets.append(("pack", button_pile([cancel])))
         super().__init__(LineBox(Pile(widgets)))
 
