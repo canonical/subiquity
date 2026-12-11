@@ -403,6 +403,61 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
                     GuidedCapability.CORE_BOOT_ENCRYPTED
                 )
 
+    @parameterized.expand(
+        (
+            (snapdtypes.PresenceValue.OPTIONAL,),
+            (snapdtypes.PresenceValue.REQUIRED,),
+        )
+    )
+    def test_maybe_disable_encryption_with_nvidia_component(self, presence):
+        kernel_name = "nvidia-kernel"
+        component_name = "nvidia-595-uda-ko"
+        available_optional = snapdtypes.AvailableOptional()
+        if presence == snapdtypes.PresenceValue.OPTIONAL:
+            available_optional.components[kernel_name] = [component_name]
+        system = snapdtypes.SystemDetails(
+            label="enhanced-secureboot-desktop",
+            model=snapdtypes.Model(
+                architecture="arm64",
+                snaps=[
+                    snapdtypes.ModelSnap(
+                        default_channel="26.04/beta",
+                        id="kernel-id",
+                        name=kernel_name,
+                        type=snapdtypes.ModelSnapType.KERNEL,
+                        components={
+                            component_name: snapdtypes.Presence(presence=presence)
+                        },
+                    )
+                ],
+            ),
+            available_optional=available_optional,
+        )
+        info = VariationInfo(
+            name="minimal-enhanced-secureboot",
+            label=system.label,
+            system=system,
+            capability_info=CapabilityInfo(
+                allowed=[GuidedCapability.CORE_BOOT_UNENCRYPTED]
+            ),
+        )
+        self.ctrler.model = make_model(FirmwareType.UEFI)
+        self.app.base_model.source.search_drivers = True
+
+        if presence == snapdtypes.PresenceValue.OPTIONAL:
+            self.assertEqual([component_name], info.available_kernel_components)
+            self.assertEqual([], info.required_kernel_components)
+        else:
+            self.assertEqual([], info.available_kernel_components)
+            self.assertEqual([component_name], info.required_kernel_components)
+
+        self.ctrler._maybe_disable_encryption(info)
+
+        self.assertEqual(
+            [GuidedCapability.CORE_BOOT_UNENCRYPTED], info.capability_info.allowed
+        )
+        self.assertEqual([], info.capability_info.disallowed)
+
     # ------------------------------------------------------------------
     # VariationInfo.is_core_boot_use_gap_compatible
     # ------------------------------------------------------------------
@@ -671,6 +726,24 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
                 with self.assertRaisesRegex(AutoinstallError, not_avail_regex):
                     await coro
                 m_fix_action.assert_not_awaited()
+
+    async def test_ensure_core_boot_autoinstall_capability_compatible_errors_none(
+        self,
+    ):
+        p_find_allowed = mock.patch.object(
+            self.ctrler, "find_allowed_capabilities", return_value=iter([])
+        )
+        p_find_disallowed = mock.patch.object(
+            self.ctrler,
+            "_find_disallowed_errors",
+            return_value=(VariationInfo(name="foo", label="my-label"), None),
+        )
+
+        with p_find_allowed, p_find_disallowed:
+            with self.assertRaisesRegex(AutoinstallError, "not available$"):
+                await self.ctrler.ensure_core_boot_autoinstall_capability_compatible(
+                    GuidedCapability.CORE_BOOT_UNENCRYPTED
+                )
 
     async def test_probe_restricted(self):
         await self.ctrler._probe_once(context=None, restricted=True)
