@@ -2562,6 +2562,35 @@ class TestStorageUserErrors(TestAPI):
                     json.loads(cre.headers["x-error-msg"]),
                 )
 
+    @timeout()
+    async def test_edit_btrfs_subvolume_layout(self):
+        cfg = "examples/machines/simple.json"
+        extra = ["--storage-version", "2"]
+        async with start_server(cfg, extra_args=extra) as inst:
+            resp = await inst.get("/storage/v2/guided")
+            [reformat] = match(resp["targets"], _type="GuidedStorageTargetReformat")
+            await inst.post(
+                "/storage/v2/guided",
+                {"target": reformat, "capability": "BTRFS"},
+            )
+            before = await inst.get("/storage/v2")
+            [disk] = match(before["disks"], id="disk-sda")
+            [root] = match(disk["partitions"], format="btrfs")
+            data = {
+                "disk_id": disk["id"],
+                "partition": {"number": root["number"], "mount": "/srv"},
+            }
+
+            with self.assertRaises(ClientResponseError) as ctx:
+                await inst.post("/storage/v2/edit_partition", data)
+            cre = ctx.exception
+            self.assertEqual(422, cre.status)
+            self.assertNotIn("x-error-report", cre.headers)
+            self.assertEqual("storage-invalid-usage", cre.headers["x-error-code"])
+            self.assertEqual("StorageInvalidUsageError", cre.headers["x-error-type"])
+            self.assertIn("mount", json.loads(cre.headers["x-error-msg"]))
+            self.assertEqual(before, await inst.get("/storage/v2"))
+
 
 class TestNetwork(TestAPI):
     @timeout()

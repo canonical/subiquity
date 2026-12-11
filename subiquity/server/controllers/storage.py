@@ -44,12 +44,16 @@ from curtin import swap
 from curtin.storage_config import ptable_part_type_to_flag
 from curtin.util import human2bytes
 
-from subiquity.common.api.recoverable_error import RecoverableError
 from subiquity.common.apidef import API
 from subiquity.common.errorreport import ErrorReport, ErrorReportKind
 from subiquity.common.os import read_ubuntu_info
 from subiquity.common.storage import boot, gaps, labels, sizes
 from subiquity.common.storage.actions import DeviceAction
+from subiquity.common.storage.errors import (
+    StorageConstraintViolationError,
+    StorageInvalidUsageError,
+    StorageNotFoundError,
+)
 from subiquity.common.storage.manipulator import StorageManipulator
 from subiquity.common.storage.requirements import (
     Requirements,
@@ -158,36 +162,6 @@ AUTOINSTALL_LAYOUT_CAPABILITIES = {
     "zfs": (GuidedCapability.ZFS, GuidedCapability.ZFS_LUKS_KEYSTORE),
     "btrfs": (GuidedCapability.BTRFS, GuidedCapability.BTRFS_LUKS),
 }
-
-
-class StorageRecoverableError(RecoverableError):
-    produce_crash_report = False
-
-
-class StorageInvalidUsageError(StorageRecoverableError):
-    """Exception to raise when a storage endpoint is not properly used."""
-
-    code = "storage-invalid-usage"
-    title = _("Invalid use of storage endpoint")
-
-
-class StorageConstraintViolationError(StorageRecoverableError):
-    """Exception to raise when a constraint is violated at runtime.
-    Examples:
-     - not enough space on the disk to create a partition
-     - requesting a boot configuration that is not supported by the hardware
-    """
-
-    code = "storage-constraint-violated"
-    title = _("Storage constraint violated")
-
-
-class StorageNotFoundError(StorageRecoverableError):
-    """Exception to raise when a storage entity declared in a request (e.g., a
-    disk, a partition, ...) is not found in the model."""
-
-    code = "storage-not-found"
-    title = _("Storage entity not found")
 
 
 class IncompatibleLocationError(Exception):
@@ -1826,7 +1800,7 @@ class StorageController(SubiquityController, StorageManipulator):
         # Handle mounts
         if data.partition.mount is None:
             # Preserve the existing mount.
-            spec["mount"] = partition.mount
+            spec["mount"] = partition.primary_mount_path
         elif data.partition.mount == "":
             # Make this partition unmounted
             spec["mount"] = None

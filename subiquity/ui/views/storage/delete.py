@@ -45,12 +45,12 @@ class ConfirmDeleteStretchy(Stretchy):
         stretchy_index = 0
         fs = obj.fs()
         if fs is not None:
-            m = fs.mount()
-            if m is not None:
+            paths = obj.mount_paths
+            if paths:
                 lines.append(
                     Text(
                         _("It is formatted as {fstype} and mounted at {path}").format(
-                            fstype=fs.fstype, path=m.path
+                            fstype=fs.fstype, path=", ".join(paths)
                         )
                     )
                 )
@@ -124,11 +124,11 @@ class ConfirmReformatStretchy(Stretchy):
                 ).format(device=labels.label(obj)),
                 "",
             ]
-            m = fs.mount()
-            if m is not None:
+            paths = obj.mount_paths
+            if paths:
                 lines.append(
                     _("It is formatted as {fstype} and mounted at {path}").format(
-                        fstype=fs.fstype, path=m.path
+                        fstype=fs.fstype, path=", ".join(paths)
                     )
                 )
             else:
