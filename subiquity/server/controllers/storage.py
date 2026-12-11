@@ -72,6 +72,7 @@ from subiquity.common.types.storage import (
     CoreBootFixActionArgs,
     CoreBootFixActionWithArgs,
     CoreBootFixEncryptionSupport,
+    CoreBootStatus,
     Disk,
     EntropyResponse,
     FirmwareType,
@@ -1976,7 +1977,20 @@ class StorageController(SubiquityController, StorageManipulator):
             failure_reasons=[reason.value for reason in result.value.reasons],
         )
 
-    async def v2_core_boot_recovery_key_GET(self) -> str:
+    async def v2_core_boot_status_GET(self) -> CoreBootStatus:
+        """Return whether the install uses TPM-backed core-boot encryption."""
+        return CoreBootStatus(
+            use_tpm=self.use_tpm,
+            use_snapd_install_api=self.use_snapd_install_api(),
+        )
+
+    async def v2_core_boot_recovery_key_GET(self, wait: bool = False) -> str:
+        """Return the TPM/FDE recovery key.
+
+        The key only becomes available just before the finish-install step,
+        which is very late. Specify wait=True to block until it has been
+        generated instead of raising.
+        """
         if not self._configured:
             raise StorageInvalidUsageError("storage model is not yet configured")
         if (self.model.guided_configuration is None) or (
@@ -1986,9 +2000,10 @@ class StorageController(SubiquityController, StorageManipulator):
             raise StorageInvalidUsageError("not using core boot encrypted")
 
         if self.model.core_boot_recovery_key is None:
-            # The recovery key only becomes available just before we get to the
-            # finish-install step, which is very late.
-            raise StorageInvalidUsageError("recovery key is not yet available")
+            if wait:
+                await self.model.wait_for_core_boot_recovery_key()
+            else:
+                raise StorageInvalidUsageError("recovery key is not yet available")
 
         key = self.model.core_boot_recovery_key._key
 
