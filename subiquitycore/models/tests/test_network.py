@@ -213,3 +213,46 @@ class TestBondConfig(SubiTestCase):
             self.assertEqual(params["lacp-rate"], lacp)
         else:
             self.assertNotIn("lacp-rate", params)
+
+
+class TestIPoIB(SubiTestCase):
+    def setUp(self):
+        self.model = NetworkModel("subiquity")
+
+    def add_dev(self, name, typ, config=None):
+        dev = NetworkDev(self.model, name, typ)
+        dev.config = config
+        self.model.devices_by_name[name] = dev
+        return dev
+
+    @parameterized.expand([("ib",), ("ibchild",)])
+    def test_render_unconfigured_ipoib(self, typ):
+        # IPoIB links used to crash render_config with a KeyError even
+        # when they were not configured.
+        self.add_dev("ibP2s2", typ)
+        config = self.model.render_config()
+        self.assertEqual({}, config["network"].get("ethernets", {}))
+
+    @parameterized.expand([("ib",), ("ibchild",)])
+    def test_render_configured_ipoib(self, typ):
+        self.add_dev("ibP2s2", typ, {"dhcp4": True})
+        config = self.model.render_config()
+        self.assertEqual({"ibP2s2": {"dhcp4": True}}, config["network"]["ethernets"])
+
+    def test_render_unknown_type_skipped(self):
+        self.add_dev("ens3", "eth", {"dhcp4": True})
+        self.add_dev("weird0", "unknown-type", {"dhcp4": True})
+        with self.assertLogs("subiquitycore.models.network", "WARNING"):
+            config = self.model.render_config()
+        self.assertEqual({"ens3": {"dhcp4": True}}, config["network"]["ethernets"])
+        self.assertNotIn("weird0", str(config))
+
+    @parameterized.expand([("ib", True), ("ib", False), ("ibchild", False)])
+    def test_netdev_info_ipoib_link_state(self, typ, connected):
+        dev = self.add_dev("ibP2s2", typ)
+        dev.info = Mock(is_connected=connected, addresses={})
+        self.assertEqual(connected, dev.netdev_info().is_connected)
+
+    def test_netdev_info_ipoib_inexistent(self):
+        dev = self.add_dev("ibP2s2", "ib")
+        self.assertFalse(dev.netdev_info().is_connected)

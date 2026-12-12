@@ -215,7 +215,7 @@ class NetworkDev:
         }
 
     def netdev_info(self) -> NetDevInfo:
-        if self.type == "eth":
+        if self.type in ("eth", "ib", "ibchild"):
             if self.info is not None:
                 is_connected = bool(self.info.is_connected)
             else:
@@ -591,12 +591,22 @@ class NetworkModel(object):
         }
         type_to_key = {
             "eth": "ethernets",
+            # IPoIB interfaces are configured under ethernets in netplan.
+            "ib": "ethernets",
+            "ibchild": "ethernets",
             "bond": "bonds",
             "wlan": "wifis",
             "vlan": "vlans",
         }
         for dev in self.get_all_netdevs():
-            key = type_to_key[dev.type]
+            key = type_to_key.get(dev.type)
+            if key is None:
+                log.warning(
+                    "not rendering config for %s: unsupported type %r",
+                    dev.name,
+                    dev.type,
+                )
+                continue
             configs = config["network"].setdefault(key, {})
             if not dev.config and not dev.is_used:
                 continue
