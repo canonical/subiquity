@@ -65,6 +65,60 @@ class TestDriversModel(unittest.TestCase):
                 ["nvidia-driver-510-server-open"],
                 ["nvidia-510-erd-ko", "nvidia-510-erd-user"],
             ),
+            # match, prefer uda over erd when both are available
+            (
+                [
+                    "nvidia-510-erd-ko",
+                    "nvidia-510-erd-user",
+                    "nvidia-510-uda-ko",
+                    "nvidia-510-uda-user",
+                ],
+                ["nvidia-driver-510-server-open"],
+                ["nvidia-510-uda-ko", "nvidia-510-uda-user"],
+            ),
+            # match, prefer uda open over uda closed
+            (
+                [
+                    "nvidia-510-uda-ko",
+                    "nvidia-510-uda-user",
+                    "nvidia-510-uda-open-user",
+                    "nvidia-510-uda-open-ko",
+                ],
+                ["nvidia-driver-510"],
+                ["nvidia-510-uda-open-ko", "nvidia-510-uda-open-user"],
+            ),
+            # match, prefer erd open over erd closed
+            (
+                [
+                    "nvidia-510-erd-ko",
+                    "nvidia-510-erd-user",
+                    "nvidia-510-erd-open-user",
+                    "nvidia-510-erd-open-ko",
+                ],
+                ["nvidia-driver-510-server-open"],
+                ["nvidia-510-erd-open-ko", "nvidia-510-erd-open-user"],
+            ),
+            # match, prefer uda closed over erd open
+            (
+                [
+                    "nvidia-510-uda-ko",
+                    "nvidia-510-uda-user",
+                    "nvidia-510-erd-open-ko",
+                    "nvidia-510-erd-open-user",
+                ],
+                ["nvidia-driver-510"],
+                ["nvidia-510-uda-ko", "nvidia-510-uda-user"],
+            ),
+            # match, use the complete closed pair
+            (
+                [
+                    "nvidia-510-uda-open-ko",
+                    "nvidia-510-uda-ko",
+                    "nvidia-510-uda-user",
+                ],
+                ["nvidia-driver-510"],
+                ["nvidia-510-uda-ko", "nvidia-510-uda-user"],
+            ),
             # prefer "newer" based on a reversed sort
             (
                 [
@@ -86,6 +140,17 @@ class TestDriversModel(unittest.TestCase):
                 ["nvidia-driver-2", "nvidia-driver-1"],
                 ["nvidia-2-uda-ko", "nvidia-2-uda-user"],
             ),
+            # prefer newer, even if closed
+            (
+                [
+                    "nvidia-550-uda-open-ko",
+                    "nvidia-550-uda-open-user",
+                    "nvidia-580-uda-ko",
+                    "nvidia-580-uda-user",
+                ],
+                ["nvidia-driver-580", "nvidia-driver-550-open"],
+                ["nvidia-580-uda-ko", "nvidia-580-uda-user"],
+            ),
             # wrong driver version
             (
                 ["nvidia-510-uda-ko", "nvidia-510-uda-user"],
@@ -97,6 +162,60 @@ class TestDriversModel(unittest.TestCase):
                 ["nvidia-510-erd-ko", "nvidia-510-erd-user"],
                 ["nvidia-driver-999"],
                 ["nvidia-510-erd-ko", "nvidia-510-erd-user"],
+            ),
+            # wrong driver version, prefer uda open over uda closed
+            (
+                [
+                    "nvidia-510-uda-ko",
+                    "nvidia-510-uda-user",
+                    "nvidia-510-uda-open-user",
+                    "nvidia-510-uda-open-ko",
+                ],
+                ["nvidia-driver-999"],
+                ["nvidia-510-uda-open-ko", "nvidia-510-uda-open-user"],
+            ),
+            # wrong driver version, prefer erd open over erd closed
+            (
+                [
+                    "nvidia-510-erd-ko",
+                    "nvidia-510-erd-user",
+                    "nvidia-510-erd-open-user",
+                    "nvidia-510-erd-open-ko",
+                ],
+                ["nvidia-driver-999"],
+                ["nvidia-510-erd-open-ko", "nvidia-510-erd-open-user"],
+            ),
+            # wrong driver version, prefer uda closed over erd open
+            (
+                [
+                    "nvidia-510-erd-open-ko",
+                    "nvidia-510-erd-open-user",
+                    "nvidia-510-uda-ko",
+                    "nvidia-510-uda-user",
+                ],
+                ["nvidia-driver-999"],
+                ["nvidia-510-uda-ko", "nvidia-510-uda-user"],
+            ),
+            # wrong driver version, incomplete open pair, use closed pair
+            (
+                [
+                    "nvidia-510-uda-open-ko",
+                    "nvidia-510-uda-ko",
+                    "nvidia-510-uda-user",
+                ],
+                ["nvidia-driver-999"],
+                ["nvidia-510-uda-ko", "nvidia-510-uda-user"],
+            ),
+            # wrong driver version, prefer newer closed over older open
+            (
+                [
+                    "nvidia-550-uda-open-ko",
+                    "nvidia-550-uda-open-user",
+                    "nvidia-580-uda-ko",
+                    "nvidia-580-uda-user",
+                ],
+                ["nvidia-driver-999"],
+                ["nvidia-580-uda-ko", "nvidia-580-uda-user"],
             ),
             # wrong driver version, use newer
             (
@@ -119,6 +238,11 @@ class TestDriversModel(unittest.TestCase):
             (
                 ["nvidia-1-uda-ko", "nvidia-1-erd-user"],
                 ["nvidia-driver-999"],
+                [],
+            ),
+            (
+                ["nvidia-510-uda-ko", "nvidia-510-uda-open-user"],
+                ["nvidia-driver-510"],
                 [],
             ),
         )
