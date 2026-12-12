@@ -698,6 +698,18 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
         self.assertIsNone(self.ctrler.queued_probe_data)
         load.assert_not_called()
 
+    @mock.patch("subiquity.server.controllers.storage.open", mock.mock_open())
+    async def test_probe_once_ctrler_configured_without_probe_data(self):
+        # LP: #2169146 - storage can be marked configured before the first
+        # probe finishes, e.g. when the client restarts after a refresh.
+        self.ctrler._configured = True
+        self.ctrler.model = make_model()
+        self.ctrler.model._probe_data = None
+        self.app.prober.get_storage = mock.AsyncMock(return_value={})
+        with mock.patch.object(self.ctrler.model, "load_probe_data") as load:
+            await self.ctrler._probe_once(restricted=True)
+        load.assert_called_once_with({})
+
     fw_lenovo = {
         "bios-vendor": "LENOVO",
         "bios-version": "R10ET39W (1.24 )",

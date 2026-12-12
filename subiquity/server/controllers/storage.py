@@ -2161,7 +2161,9 @@ class StorageController(SubiquityController, StorageManipulator):
         # while a probert probe is running. We don't want to overwrite
         # the users config with a blank one if this happens! (See
         # https://bugs.launchpad.net/bugs/1954848).
-        if self._configured:
+        # Without any probe data yet, there is no config to overwrite and the
+        # data is still needed (https://bugs.launchpad.net/bugs/2169146).
+        if self._configured and self.model._probe_data is not None:
             return
         fpath = os.path.join(self.app.block_log_dir, fname)
         with open(fpath, "w") as fp:
