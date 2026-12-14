@@ -67,6 +67,7 @@ class build_i18n(Command):
             '--add-comments',
             '--from-code=UTF-8',
             '--keyword=pgettext:1c,2',
+            '--keyword=N_',
             '--output=subiquity.pot',
             '--files-from=POTFILES.in.tmp',
             ])

@@ -52,7 +52,14 @@ def switch_language(code="en_US"):
 
     import builtins
 
+    # Use _("str") to translate immediately.
+    # For deferred translation, do:
+    # >>> var = N_("str")  < nothing happens at runtime, but tells xgettext
+    #                        to offer translations for "str".
+    # >>> _(var)           < translation happens now
+    # See: https://docs.python.org/3/library/gettext.html#deferred-translations
     builtins.__dict__["_"] = my_gettext
+    builtins.__dict__["N_"] = lambda text: text
 
 
 switch_language()
