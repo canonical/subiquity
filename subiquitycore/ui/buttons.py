@@ -42,14 +42,37 @@ menu_btn = _stylized_button("[", _forward_rhs, "menu")
 forward_btn = _stylized_button("[", _forward_rhs, "done")
 
 header_btn = action_button("frame")
-done_btn = action_button("done")
 danger_btn = action_button("danger")
 other_btn = action_button("other")
 
-ok_btn = done_btn
 
-delete_btn = danger_btn
+def labeled_button(label: str, *, category: str):
+    """Create a button factory with a default label.
 
-back_btn = other_btn
-cancel_btn = other_btn
-reset_btn = other_btn
+    ``label`` is a message id (the untranslated English string) to be
+    resolved via _() when a button is created without an explicit
+    positional label. Mark it with N_() at the call site so xgettext
+    extracts it:
+
+        back_btn = labeled_button(N_("Back"), category="other")
+
+    The button label is translated at creation time against the active
+    language, not at import time.
+    """
+
+    def impl(*args, **kwargs):
+        if not args:
+            kwargs.setdefault("label", _(label))
+        return action_button(category)(*args, **kwargs)
+
+    return impl
+
+
+back_btn = labeled_button(N_("Back"), category="other")
+cancel_btn = labeled_button(N_("Cancel"), category="other")
+reset_btn = labeled_button(N_("Reset"), category="other")
+
+done_btn = labeled_button(N_("Done"), category="done")
+ok_btn = labeled_button(N_("OK"), category="done")
+
+delete_btn = labeled_button(N_("Delete"), category="danger")

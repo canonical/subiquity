@@ -27,7 +27,7 @@ from urwid import RadioButton, SelectableIcon, SimpleFocusListWalker, Text
 from subiquity.common.types import SnapCheckState, SnapSelection
 from subiquity.models.storage import humanize_size
 from subiquitycore.async_helpers import schedule_task
-from subiquitycore.ui.buttons import cancel_btn, ok_btn, other_btn
+from subiquitycore.ui.buttons import back_btn, cancel_btn, done_btn, ok_btn, other_btn
 from subiquitycore.ui.container import (
     Columns,
     ListBox,
@@ -293,7 +293,7 @@ class FetchingFailed(WidgetWrap):
         # 12    34
         self.width = len(text) + 4
         retry = other_btn(label=_("Try again"), on_press=self.load)
-        cancel = cancel_btn(label=_("Cancel"), on_press=self.close)
+        cancel = cancel_btn(on_press=self.close)
         super().__init__(
             LineBox(
                 Pile(
@@ -517,11 +517,9 @@ class SnapListView(BaseView):
                 2: ColSpec(pack=False, min_width=40),
             },
         )
-        ok = ok_btn(label=_("Done"), on_press=self.done)
-        cancel = cancel_btn(label=_("Back"), on_press=self.cancel)
         self._main_screen = screen(
             table,
-            [ok, cancel],
+            [done_btn(on_press=self.done), back_btn(on_press=self.cancel)],
             focus_buttons=False,
             excerpt=_(
                 "These are popular snaps in server environments. Select or "

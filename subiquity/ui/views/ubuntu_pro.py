@@ -248,7 +248,7 @@ class CheckingContractToken(WidgetWrap):
         spinner = Spinner(style="dots", app=self.parent.controller.app)
         spinner.start()
         text = _("Checking Ubuntu Pro subscription...")
-        button = cancel_btn(label=_("Cancel"), on_press=self.cancel)
+        button = cancel_btn(on_press=self.cancel)
         self.width = len(text) + 4
         super().__init__(
             LineBox(
@@ -495,7 +495,7 @@ class UbuntuProView(BaseView):
         def on_back() -> None:
             self._w = self.upgrade_yes_no_screen()
 
-        back_button = back_btn(label=_("Back"), on_press=lambda unused: on_back())
+        back_button = back_btn(on_press=lambda unused: on_back())
         continue_button = done_btn(
             label=self.__class__.subscription_done_label,
             on_press=lambda unused: on_continue(),

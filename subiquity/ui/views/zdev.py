@@ -162,7 +162,7 @@ class ZdevView(BaseView):
     def _build_buttons(self):
         return [
             done_btn(_("Continue"), on_press=self.done),
-            back_btn(_("Back"), on_press=self.cancel),
+            back_btn(on_press=self.cancel),
         ]
 
     def cancel(self, button=None):

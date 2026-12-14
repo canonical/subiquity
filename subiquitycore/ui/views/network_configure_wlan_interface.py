@@ -15,7 +15,7 @@ log = logging.getLogger("subiquitycore.ui.views.network_configure_wlan_interface
 class NetworkList(WidgetWrap):
     def __init__(self, parent, ssids):
         self.parent = parent
-        button = cancel_btn(_("Cancel"), on_press=self.do_cancel)
+        button = cancel_btn(on_press=self.do_cancel)
         ssid_list = [
             menu_btn(label=ssid, on_press=self.do_network) for ssid in ssids if ssid
         ]
