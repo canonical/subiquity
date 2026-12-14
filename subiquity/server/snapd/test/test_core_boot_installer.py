@@ -102,7 +102,9 @@ class TestCoreBootInstaller(IsolatedAsyncioTestCase):
 
         with mock.patch.object(snapdapi, "post_and_wait") as mock_post:
             installer = CoreBootInstaller(self.app, data)
-            await installer.target_preseed(Path("/target"))
+            await installer.target_preseed(
+                target=Path("/target"), context=mock.MagicMock()
+            )
 
         expected_mounted_calls = [
             mock.call(Path("/dev"), Path("/target/dev")),
