@@ -194,6 +194,18 @@ class IncompatibleLocationError(Exception):
     pass
 
 
+# Filesystems an ESP can have (LP: #2141786): firmware reads it as FAT, and
+# grub-install refuses an ESP with any other filesystem.
+ESP_FSTYPES = frozenset({"fat", "fat12", "fat16", "fat32", "vfat"})
+
+
+def check_esp_fstype(mount: str | None, fstype: str | None) -> None:
+    if mount == "/boot/efi" and fstype not in ESP_FSTYPES:
+        raise StorageInvalidUsageError(
+            f"the ESP (/boot/efi) must be formatted as FAT, not {fstype}"
+        )
+
+
 @attr.s(auto_attribs=True)
 class CapabilityInfo:
     allowed: List[GuidedCapability] = attr.Factory(list)
@@ -1761,6 +1773,7 @@ class StorageController(SubiquityController, StorageManipulator):
             raise StorageInvalidUsageError(
                 "setting the partition name is not implemented"
             )
+        check_esp_fstype(data.partition.mount, fstype)
 
         gap = gaps.at_offset(disk, data.gap.offset).split(requested_size)[0]
         self.create_partition(disk, gap, spec, wipe="superblock")
@@ -1845,6 +1858,13 @@ class StorageController(SubiquityController, StorageManipulator):
                 spec["fstype"] = None
             else:
                 spec["fstype"] = data.partition.format
+
+        if "fstype" in spec:
+            fstype = spec["fstype"]
+        else:
+            fs = partition.fs()
+            fstype = fs.fstype if fs is not None else None
+        check_esp_fstype(spec["mount"], fstype)
 
         if data.partition.size is not None:
             spec["size"] = data.partition.size
