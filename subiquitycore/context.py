@@ -141,28 +141,33 @@ def with_context(name=None, description="", **context_kw):
         if name is None:
             name = meth.__name__
 
-        def convargs(self, kw):
-            context = kw.get("context")
+        sig = inspect.signature(meth)
+
+        def convargs(self, args, kw):
+            context = kw.pop("context", None)
             if context is None:
                 context = self.context
+            # To obtain the name of all arguments including the positional
+            # ones.
+            bound = sig.bind(self, *args, context=context, **kw)
             kw["context"] = context.child(
-                name=name.format(**kw),
-                description=description.format(self=self, **kw),
+                name=name.format(**bound.arguments),
+                description=description.format(**bound.arguments),
                 **context_kw,
             )
             return kw
 
         @functools.wraps(meth)
-        def decorated_sync(self, **kw):
-            kw = convargs(self, kw)
+        def decorated_sync(self, *args, **kw):
+            kw = convargs(self, args, kw)
             with kw["context"]:
-                return meth(self, **kw)
+                return meth(self, *args, **kw)
 
         @functools.wraps(meth)
-        async def decorated_async(self, **kw):
-            kw = convargs(self, kw)
+        async def decorated_async(self, *args, **kw):
+            kw = convargs(self, args, kw)
             with kw["context"]:
-                return await meth(self, **kw)
+                return await meth(self, *args, **kw)
 
         if inspect.iscoroutinefunction(meth):
             return decorated_async
