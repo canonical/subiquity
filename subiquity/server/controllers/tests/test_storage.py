@@ -454,6 +454,45 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
         )
         self.assertEqual([], info.capability_info.disallowed)
 
+    def test_maybe_disable_encryption_without_nvidia_components(self):
+        system = snapdtypes.SystemDetails(
+            label="enhanced-secureboot-desktop",
+            model=snapdtypes.Model(
+                architecture="arm64",
+                snaps=[
+                    snapdtypes.ModelSnap(
+                        default_channel="26.04/beta",
+                        id="kernel-id",
+                        name="kernel",
+                        type=snapdtypes.ModelSnapType.KERNEL,
+                    )
+                ],
+            ),
+            available_optional=snapdtypes.AvailableOptional(),
+        )
+        info = VariationInfo(
+            name="minimal-enhanced-secureboot",
+            label=system.label,
+            system=system,
+            capability_info=CapabilityInfo(
+                allowed=[GuidedCapability.CORE_BOOT_UNENCRYPTED]
+            ),
+        )
+        self.ctrler.model = make_model(FirmwareType.UEFI)
+        self.app.base_model.source.search_drivers = True
+
+        self.assertEqual([], info.available_kernel_components)
+        self.assertEqual([], info.required_kernel_components)
+
+        self.ctrler._maybe_disable_encryption(info)
+
+        self.assertEqual([], info.capability_info.allowed)
+        [disallowed] = info.capability_info.disallowed
+        self.assertEqual(GuidedCapability.CORE_BOOT_UNENCRYPTED, disallowed.capability)
+        self.assertEqual(
+            GuidedDisallowedCapabilityReason.THIRD_PARTY_DRIVERS, disallowed.reason
+        )
+
     # ------------------------------------------------------------------
     # VariationInfo.is_core_boot_use_gap_compatible
     # ------------------------------------------------------------------
