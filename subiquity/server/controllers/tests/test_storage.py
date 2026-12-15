@@ -673,20 +673,20 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
                 m_fix_action.assert_not_awaited()
 
     async def test_probe_restricted(self):
-        await self.ctrler._probe_once(restricted=True, context=None)
+        await self.ctrler._probe_once(restricted=True)
         expected = {"blockdev", "filesystem", "nvme"}
         self.app.prober.get_storage.assert_called_with(expected)
 
     async def test_probe_os_prober_false(self):
         self.app.opts.use_os_prober = False
-        await self.ctrler._probe_once(restricted=False, context=None)
+        await self.ctrler._probe_once(restricted=False)
         actual = self.app.prober.get_storage.call_args.args[0]
         self.assertTrue({"defaults"} <= actual)
         self.assertNotIn("os", actual)
 
     async def test_probe_os_prober_true(self):
         self.app.opts.use_os_prober = True
-        await self.ctrler._probe_once(restricted=False, context=None)
+        await self.ctrler._probe_once(restricted=False)
         actual = self.app.prober.get_storage.call_args.args[0]
         self.assertTrue({"defaults", "os"} <= actual)
 

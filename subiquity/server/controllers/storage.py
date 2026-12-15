@@ -769,7 +769,7 @@ class StorageController(SubiquityController, StorageManipulator):
             self._variation_info[name] = info
 
     @with_context()
-    async def apply_autoinstall_config(self, *, context=None):
+    async def apply_autoinstall_config(self, *, context):
         await self._start_task
         await self._probe_task.wait()
         await self._probe_firmware_task.wait()
@@ -2174,7 +2174,7 @@ class StorageController(SubiquityController, StorageManipulator):
             self.queued_probe_data = storage
 
     @with_context()
-    async def _probe(self, *, context=None):
+    async def _probe(self, *, context):
         self._errors = {}
         for restricted, kind, short_label in [
             (False, ErrorReportKind.BLOCK_PROBE_FAIL, "block"),
@@ -2500,7 +2500,7 @@ class StorageController(SubiquityController, StorageManipulator):
             raise ValueError(f"Unknown layout mode {mode}")
 
     @with_context()
-    async def convert_autoinstall_config(self, *, context=None):
+    async def convert_autoinstall_config(self, *, context):
         assert self.ai_data is not None
         # Log disabled to prevent LUKS password leak
         # log.debug("self.ai_data = %s", self.ai_data)

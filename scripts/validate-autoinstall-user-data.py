@@ -170,8 +170,8 @@ async def verify_autoinstall(
 
     # Validation happens during load phases. Do both phases.
     try:
-        app.load_autoinstall_config(only_early=True, context=None)
-        app.load_autoinstall_config(only_early=False, context=None)
+        app.load_autoinstall_config(only_early=True)
+        app.load_autoinstall_config(only_early=False)
     except Exception as exc:
 
         print(exc)  # Has the useful error message

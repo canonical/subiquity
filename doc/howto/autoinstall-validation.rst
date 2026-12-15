@@ -246,7 +246,7 @@ However, you can increase the output level by successively passing the ``-v`` fl
 
    Traceback (most recent call last):
      File ".../subiquity/./scripts/validate-autoinstall-user-data.py", line 186, in verify_autoinstall
-       app.load_autoinstall_config(only_early=True, context=None)
+       app.load_autoinstall_config(only_early=True)
      File ".../subiquity/scripts/../subiquitycore/context.py", line 159, in decorated_sync
        return meth(self, **kw)
               ^^^^^^^^^^^^^^^^
