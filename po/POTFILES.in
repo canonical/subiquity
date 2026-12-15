@@ -139,6 +139,7 @@ subiquity/server/controllers/keyboard.py
 subiquity/server/controllers/locale.py
 subiquity/server/controllers/mirror.py
 subiquity/server/controllers/network.py
+subiquity/server/controllers/oem.py
 subiquity/server/controllers/package.py
 subiquity/server/controllers/proxy.py
 subiquity/server/controllers/refresh.py
@@ -167,6 +168,7 @@ subiquity/tests/__init__.py
 subiquity/ui/frame.py
 subiquity/ui/__init__.py
 subiquity/ui/mount.py
+subiquity/ui/views/drivers.py
 subiquity/ui/views/error.py
 subiquity/ui/views/help.py
 subiquity/ui/views/identity.py
@@ -178,10 +180,12 @@ subiquity/ui/views/proxy.py
 subiquity/ui/views/refresh.py
 subiquity/ui/views/serial.py
 subiquity/ui/views/snaplist.py
+subiquity/ui/views/source.py
 subiquity/ui/views/ssh.py
 subiquity/ui/views/storage/compound.py
 subiquity/ui/views/storage/delete.py
 subiquity/ui/views/storage/disk_info.py
+subiquity/ui/views/storage/format.py
 subiquity/ui/views/storage/guided.py
 subiquity/ui/views/storage/helpers.py
 subiquity/ui/views/storage/__init__.py
@@ -199,5 +203,6 @@ subiquity/ui/views/tests/__init__.py
 subiquity/ui/views/tests/test_identity.py
 subiquity/ui/views/tests/test_installprogress.py
 subiquity/ui/views/tests/test_welcome.py
+subiquity/ui/views/ubuntu_pro.py
 subiquity/ui/views/welcome.py
 subiquity/ui/views/zdev.py
