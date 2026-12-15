@@ -184,7 +184,7 @@ class NetworkController(BaseNetworkController, SubiquityController):
                 with context.child("wait_initial_config"):
                     await self.initial_config
                 self.update_initial_configs()
-                self.apply_config(context)
+                self.apply_config(context=context)
             else:
                 log.debug(
                     "NetworkManager is enabled and no network"

@@ -240,7 +240,7 @@ class BaseNetworkController(BaseController):
             netplan_config_file_name = "00-snapd-config.yaml"
         return os.path.join(self.root, "etc/netplan", netplan_config_file_name)
 
-    def apply_config(self, context=None, silent=False):
+    def apply_config(self, *, silent=False, context=None):
         self.apply_config_task.start_sync(silent=silent, context=context)
 
     async def _down_devs(self, devs):
