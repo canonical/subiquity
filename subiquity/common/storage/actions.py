@@ -317,7 +317,7 @@ def _can_delete_partition(partition):
 def _can_delete_raid_vg(device):
     mounted_partitions = 0
     for p in device._partitions:
-        if p.fs() and p.fs().mount():
+        if p.fs() and p.fs().is_mounted():
             mounted_partitions += 1
         elif p.constructed_device():
             cd = p.constructed_device()

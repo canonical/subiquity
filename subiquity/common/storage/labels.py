@@ -71,7 +71,7 @@ def _annotations_partition(partition):
                 # boot loader partition
                 r.append(_("unconfigured"))
     elif boot.is_esp(partition):
-        if partition.fs() and partition.fs().mount():
+        if partition.fs() and partition.fs().is_mounted():
             r.append(_("primary ESP"))
         elif partition.grub_device:
             r.append(_("backup ESP"))
@@ -236,17 +236,17 @@ def _usage_labels_generic(device, *, exclude_final_unused=False):
             format_desc = _("to be formatted as {fstype}")
         r = [format_desc.format(fstype=fs.fstype)]
         if device._m.is_mounted_filesystem(fs.fstype):
-            m = fs.mount()
-            if m:
+            paths = device.mount_paths
+            if paths:
                 # A filesytem
-                r.append(_("mounted at {path}").format(path=m.path))
+                r.append(_("mounted at {path}").format(path=", ".join(paths)))
             elif device._is_in_use:
                 r.append(_("in use"))
             elif not boot.is_esp(device):
                 # A filesytem
                 r.append(_("not mounted"))
         elif fs.preserve:
-            if fs.mount() is None:
+            if not fs.is_mounted():
                 # A filesytem that cannot be mounted (i.e. swap)
                 # is used or unused
                 r.append(_("unused"))
@@ -358,13 +358,13 @@ def _resolve_constructed_object(partition: Partition) -> tuple[str, str, bool]:
             maybe_dmc = partition.constructed_device(skip_dm_crypt=False)
             if isinstance(maybe_dmc, DM_Crypt):
                 encrypted = True
-            return lvs[0].mount, lvs[0].format, encrypted
+            return lvs[0].primary_mount_path, lvs[0].format, encrypted
 
     cd = partition.constructed_device(skip_dm_crypt=False)
     if isinstance(cd, DM_Crypt):
-        return cd.mount, cd.format, True
+        return cd.primary_mount_path, cd.format, True
 
-    return partition.mount, partition.format, False
+    return partition.primary_mount_path, partition.format, False
 
 
 @for_client.register(Partition)
@@ -384,7 +384,7 @@ def _for_client_partition(partition, *, min_size=0):
         path=partition._path(),
         name=partition.partition_name,
         estimated_min_size=partition.estimated_min_size,
-        mount=partition.mount,
+        mount=partition.primary_mount_path,
         format=partition.format,
         is_in_use=partition._is_in_use,
         effective_mount=e_mount,

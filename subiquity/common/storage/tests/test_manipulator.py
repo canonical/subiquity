@@ -22,10 +22,19 @@ import attr
 
 from subiquity.common.storage import boot, gaps, sizes
 from subiquity.common.storage.actions import DeviceAction
+from subiquity.common.storage.errors import StorageInvalidUsageError
 from subiquity.common.storage.manipulator import StorageManipulator
 from subiquity.common.storage.spec import FileSystemSpec
-from subiquity.models.storage import FirmwareType, MiB, Partition, RecoveryKeyHandler
+from subiquity.models.storage import (
+    FirmwareType,
+    MiB,
+    Mount,
+    Partition,
+    RecoveryKeyHandler,
+)
 from subiquity.models.tests.test_storage import (
+    assert_btrfs_with_subvolumes,
+    make_btrfs_with_subvolumes,
     make_disk,
     make_filesystem,
     make_lv,
@@ -47,6 +56,15 @@ def make_manipulator(firmware_type=None, storage_version=1):
 def make_manipulator_and_disk(firmware_type=None):
     manipulator = make_manipulator(firmware_type)
     return manipulator, make_disk(manipulator.model)
+
+
+REJECTED_SUBVOLUME_EDITS = (
+    ({"fstype": "ext4"}, "format"),
+    ({"fstype": None}, "format"),
+    ({"mount": "/srv"}, "mounts"),
+    ({"mount": None}, "mounts"),
+    ({"wipe": "zero"}, "wipe"),
+)
 
 
 @attr.s(auto_attribs=True)
@@ -161,7 +179,7 @@ class TestStorageManipulator(unittest.TestCase):
         mount = manipulator.model._one(type="mount")
         self.assertEqual("/", mount.path)
         self.assertEqual("subvol=@", mount.options)
-        self.assertIs(mount, fs.mount())
+        self.assertEqual([mount], fs.mounts())
 
     def test_delete_mounted_subvolumes(self):
         manipulator, disk = make_manipulator_and_disk()
@@ -181,6 +199,68 @@ class TestStorageManipulator(unittest.TestCase):
         self.assertNotIn(home_sv, manipulator.model._actions, "home subvolume")
         self.assertNotIn(root_mount, manipulator.model._actions, "root mount")
         self.assertNotIn(home_mount, manipulator.model._actions, "home mount")
+
+    def _btrfs_with_subvolumes(self):
+        manipulator, disk = make_manipulator_and_disk()
+        p = make_partition(manipulator.model, disk, size=disk.size // 2)
+        return manipulator, disk, p, make_btrfs_with_subvolumes(manipulator.model, p)
+
+    @parameterized.expand((("/",), ("/home",)))
+    def test_unmount_one_subvolume_keeps_fs_mounted(self, path):
+        manipulator, _, p, fs = self._btrfs_with_subvolumes()
+        manipulator.delete_mount(manipulator.model._one(type="mount", path=path))
+        self.assertTrue(fs.is_mounted())
+        self.assertFalse(fs._available())
+        self.assertEqual(1, len(fs.mounts()))
+        self.assertNotIn(path, p.mount_paths)
+
+    def test_resize_keeps_subvolume_layout(self):
+        manipulator, disk, p, fs = self._btrfs_with_subvolumes()
+        new_size = p.size + (1 << 30)
+        manipulator.partition_disk_handler(disk, {"size": new_size}, partition=p)
+        self.assertEqual(new_size, p.size)
+        assert_btrfs_with_subvolumes(self, p, fs)
+
+    @parameterized.expand((({"mount": "/"},), ({"wipe": None},)))
+    def test_resize_keeps_subvolume_layout_with_unchanged_fields(self, extra):
+        manipulator, disk, p, fs = self._btrfs_with_subvolumes()
+        p.wipe = "superblock"
+        new_size = p.size + (1 << 30)
+        manipulator.partition_disk_handler(
+            disk, {"size": new_size, **extra}, partition=p
+        )
+        self.assertEqual(new_size, p.size)
+        assert_btrfs_with_subvolumes(self, p, fs)
+
+    @parameterized.expand(REJECTED_SUBVOLUME_EDITS)
+    def test_edit_subvolume_fs_rejects_rebuild(self, spec, what):
+        manipulator, disk, p, fs = self._btrfs_with_subvolumes()
+        trailing = make_partition(manipulator.model, disk, size=disk.size // 4)
+        size, offset = p.size, trailing.offset
+        # a resize request alongside the forbidden change must not be applied
+        spec = {**spec, "size": p.size + (1 << 30)}
+        with self.assertRaisesRegex(StorageInvalidUsageError, what):
+            manipulator.partition_disk_handler(disk, spec, partition=p)
+        self.assertEqual(size, p.size)
+        self.assertFalse(p.resize)
+        self.assertEqual(offset, trailing.offset)
+        assert_btrfs_with_subvolumes(self, p, fs)
+
+    def test_edit_multiple_mounts_rejects_rebuild(self):
+        manipulator, disk = make_manipulator_and_disk()
+        p = make_partition(manipulator.model, disk, size=disk.size // 2)
+        fs = make_filesystem(manipulator.model, p)
+        manipulator.model.add_mount(fs, "/")
+        manipulator.model._actions.append(
+            Mount(m=manipulator.model, device=fs, path="/home")
+        )
+
+        with self.assertRaisesRegex(StorageInvalidUsageError, "mounts"):
+            manipulator.partition_disk_handler(disk, {"mount": None}, partition=p)
+
+        self.assertFalse(fs._subvolumes)
+        self.assertIs(fs, p.fs())
+        self.assertEqual(["/", "/home"], p.mount_paths)
 
     def test_can_only_add_boot_once(self):
         # This is really testing model code but it's much easier to test with a
@@ -203,7 +283,7 @@ class TestStorageManipulator(unittest.TestCase):
 
     def assertNotMounted(self, device):
         if device.fs():
-            self.assertIs(device.fs().mount(), None)
+            self.assertEqual(device.fs().mounts(), [])
 
     def add_existing_boot_partition(self, manipulator, disk):
         if manipulator.model.firmware_type == FirmwareType.BIOS:
@@ -891,3 +971,32 @@ class TestLogicalVolumeResize(unittest.TestCase):
                 partition=lv,
                 gap=None,
             )
+
+    def _make_vg_with_btrfs_lv(self):
+        disk = make_disk(self.manipulator.model)
+        vg = make_vg(self.manipulator.model, [disk])
+        half = gaps.align_down(gaps.largest_gap_size(vg) // 2, gaps.LVM_CHUNK_SIZE)
+        lv = make_lv(self.manipulator.model, vg=vg, size=half)
+        return vg, lv, make_btrfs_with_subvolumes(self.manipulator.model, lv)
+
+    def test_resize_lv_keeps_subvolume_layout(self):
+        vg, lv, fs = self._make_vg_with_btrfs_lv()
+        new_size = lv.size + gaps.LVM_CHUNK_SIZE
+        self.manipulator.logical_volume_handler(
+            vg, {"size": new_size, "name": "renamed"}, partition=lv, gap=None
+        )
+        self.assertEqual(new_size, lv.size)
+        self.assertEqual("renamed", lv.name)
+        assert_btrfs_with_subvolumes(self, lv, fs)
+
+    @parameterized.expand(REJECTED_SUBVOLUME_EDITS)
+    def test_edit_lv_with_subvolumes_rejects_rebuild(self, spec, what):
+        vg, lv, fs = self._make_vg_with_btrfs_lv()
+        name, size = lv.name, lv.size
+        # a rename and resize alongside the forbidden change must not apply
+        spec = {**spec, "name": "renamed", "size": lv.size + gaps.LVM_CHUNK_SIZE}
+        with self.assertRaisesRegex(StorageInvalidUsageError, what):
+            self.manipulator.logical_volume_handler(vg, spec, partition=lv, gap=None)
+        self.assertEqual(name, lv.name)
+        self.assertEqual(size, lv.size)
+        assert_btrfs_with_subvolumes(self, lv, fs)

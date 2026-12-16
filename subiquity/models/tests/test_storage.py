@@ -230,6 +230,24 @@ def make_filesystem(model, partition, *, fstype="ext4", **kw):
     return fs
 
 
+def make_btrfs_with_subvolumes(model, volume):
+    fs = make_filesystem(model, volume, fstype="btrfs")
+    for name, path in (("@home", "/home"), ("@", "/")):
+        model.add_subvolume(fs, name)
+        model.add_mount(fs, path, options=f"subvol={name}")
+    return fs
+
+
+def assert_btrfs_with_subvolumes(test, volume, fs):
+    test.assertIs(fs, volume.fs())
+    test.assertEqual(["/", "/home"], volume.mount_paths)
+    test.assertEqual(["@", "@home"], sorted(sv.name for sv in fs._subvolumes))
+    test.assertEqual(
+        {("/", "subvol=@"), ("/home", "subvol=@home")},
+        {(mount.path, mount.options) for mount in fs.mounts()},
+    )
+
+
 def make_mount(model, fs: Filesystem, path):
     return model.add_mount(fs, path)
 
@@ -2133,6 +2151,42 @@ class TestMountFstype(SubiTestCase):
         )
         self.assertEqual("tmpfs", mount.fstype)
         self.assertEqual("tmpfs", asdict(mount, for_api=False)["fstype"])
+
+
+class TestMultipleMounts(SubiTestCase):
+    def test_mounts_multiple(self):
+        m = make_model()
+        fs = make_btrfs_with_subvolumes(m, make_partition(m, make_disk(m)))
+        home, root = fs.mounts()
+        self.assertEqual(["/home", "/"], [mnt.path for mnt in fs.mounts()])
+        m.remove_mount(home)
+        self.assertEqual([root], fs.mounts())
+        with self.assertRaisesRegex(Exception, "unmounted"):
+            m.remove_filesystem(fs)
+
+    def test_add_mount_rejects_duplicate_path(self):
+        m = make_model()
+        fs = make_btrfs_with_subvolumes(m, make_partition(m, make_disk(m)))
+        with self.assertRaisesRegex(Exception, "already mounted at /"):
+            m.add_mount(fs, "/", options="subvol=@")
+
+    def test_subvolume_mounts_cannot_be_deleted(self):
+        m = make_model()
+        fs = make_btrfs_with_subvolumes(m, make_partition(m, make_disk(m)))
+        for mount in fs.mounts():
+            self.assertFalse(mount.can_delete())
+
+    def test_subvolume_mounts_cannot_be_deleted_off_partition(self):
+        m, lv = make_model_and_lv()
+        fs = make_btrfs_with_subvolumes(m, lv)
+        for mount in fs.mounts():
+            self.assertFalse(mount.can_delete())
+
+    def test_plain_mount_can_be_deleted(self):
+        m = make_model()
+        fs = make_filesystem(m, make_partition(m, make_disk(m)), fstype="btrfs")
+        root = m.add_mount(fs, "/")
+        self.assertTrue(root.can_delete())
 
 
 class TestMountForPath(SubiTestCase):
