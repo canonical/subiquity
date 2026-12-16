@@ -1104,8 +1104,9 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
         self.ctrler.model, d = make_model_and_disk()
         existing = make_partition(self.ctrler.model, d, size=1000 << 20, preserve=True)
         existing.number = 1
-        make_filesystem(self.ctrler.model, existing, fstype="ext4", preserve=True)
+        fs = make_filesystem(self.ctrler.model, existing, fstype="ext4")
         self.ctrler.model._orig_config = self.ctrler.model._render_actions()
+        fs.preserve = True
         data = ModifyPartitionV2(
             disk_id=d.id,
             partition=Partition(
@@ -1142,10 +1143,9 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
         self.ctrler.model, d = make_model_and_disk()
         existing = make_partition(self.ctrler.model, d, size=1000 << 20, preserve=True)
         existing.number = 1
-        fs = make_filesystem(
-            self.ctrler.model, existing, fstype=orig_fstype, preserve=True
-        )
+        fs = make_filesystem(self.ctrler.model, existing, fstype=orig_fstype)
         self.ctrler.model._orig_config = self.ctrler.model._render_actions()
+        fs.preserve = True
         fs.fstype = intermediate_fmt
         data = ModifyPartitionV2(
             disk_id=d.id,
