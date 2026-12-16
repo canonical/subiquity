@@ -194,8 +194,8 @@ class IncompatibleLocationError(Exception):
     pass
 
 
-# Filesystems an ESP can have (LP: #2141786): firmware reads it as FAT, and
-# grub-install refuses an ESP with any other filesystem.
+# Filesystems an ESP can have: firmware reads it as FAT, and grub-install
+# refuses an ESP with any other filesystem.
 ESP_FSTYPES = frozenset({"fat", "fat12", "fat16", "fat32", "vfat"})
 
 
@@ -1859,11 +1859,10 @@ class StorageController(SubiquityController, StorageManipulator):
             else:
                 spec["fstype"] = data.partition.format
 
-        if "fstype" in spec:
-            fstype = spec["fstype"]
-        else:
-            fs = partition.fs()
-            fstype = fs.fstype if fs is not None else None
+        # create_filesystem falls back to original_fstype() when spec omits
+        # fstype, so reverting format=None (or "") restores the original fstype
+        # rather than keeping any earlier format edit.
+        fstype = spec.get("fstype") or partition.original_fstype()
         check_esp_fstype(spec["mount"], fstype)
 
         if data.partition.size is not None:
