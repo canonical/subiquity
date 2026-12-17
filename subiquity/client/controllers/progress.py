@@ -72,7 +72,7 @@ class ProgressController(SubiquityTuiController):
         self.app.exit()
 
     @with_context()
-    async def _wait_status(self, context):
+    async def _wait_status(self, *, context):
         install_running = None
         while True:
             try:

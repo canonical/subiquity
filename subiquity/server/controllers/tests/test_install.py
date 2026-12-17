@@ -287,18 +287,18 @@ class TestInstallController(unittest.IsolatedAsyncioTestCase):
         )
 
         with patch(run_curtin):
-            await self.controller.install_package(package="git")
+            await self.controller.install_package("git")
             m_sleep.assert_not_called()
 
         m_sleep.reset_mock()
         with patch(run_curtin, side_effect=(error, None, None)):
-            await self.controller.install_package(package="git")
+            await self.controller.install_package("git")
             m_sleep.assert_called_once()
 
         m_sleep.reset_mock()
         with patch(run_curtin, side_effect=(error, error, error, error)):
             with self.assertRaises(subprocess.CalledProcessError):
-                await self.controller.install_package(package="git")
+                await self.controller.install_package("git")
 
     def setup_rp_test(self, lsblk_output=b"lsblk_output"):
         app = self.controller.app

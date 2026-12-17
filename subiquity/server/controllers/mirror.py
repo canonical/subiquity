@@ -278,7 +278,7 @@ class MirrorController(SubiquityController):
             await self.apply_fallback()
 
     @with_context()
-    async def apply_autoinstall_config(self, context):
+    async def apply_autoinstall_config(self, *, context):
         self.ai_apply_task = asyncio.create_task(
             self.run_mirror_selection_or_fallback(context)
         )

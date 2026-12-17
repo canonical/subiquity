@@ -102,7 +102,7 @@ class SubiquityController(BaseController):
         pass
 
     @with_context()
-    async def apply_autoinstall_config(self, context):
+    async def apply_autoinstall_config(self, *, context):
         """Apply autoinstall configuration.
 
         This is only called for a non-interactive controller. It should

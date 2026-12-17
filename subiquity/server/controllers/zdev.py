@@ -656,7 +656,7 @@ class ZdevController(SubiquityController):
         self.ai_actions = [ZdevAction.from_ai_item(item) for item in data]
 
     @with_context()
-    async def apply_autoinstall_config(self, context) -> None:
+    async def apply_autoinstall_config(self, *, context) -> None:
         if self.zdev_handling_task is not None:
             await self.zdev_handling_task
 

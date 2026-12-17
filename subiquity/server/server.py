@@ -601,7 +601,7 @@ class SubiquityServer(Application):
         return resp
 
     @with_context()
-    async def apply_autoinstall_config(self, context):
+    async def apply_autoinstall_config(self, *, context):
         for controller in self.controllers.instances:
             if controller.interactive():
                 log.debug(

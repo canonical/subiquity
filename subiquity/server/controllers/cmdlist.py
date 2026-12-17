@@ -72,7 +72,7 @@ class CmdListController(NonInteractiveController):
         return os.environ.copy()
 
     @with_context()
-    async def run(self, context):
+    async def run(self, *, context):
         await self.run_builtin()
         await self.run_user_supplied()
         await self.finished()
@@ -95,11 +95,11 @@ class CmdListController(NonInteractiveController):
                 )
 
     @with_context()
-    async def run_user_supplied(self, context):
+    async def run_user_supplied(self, *, context):
         await self._run_commands(self.cmds, context=context)
 
     @with_context()
-    async def run_builtin(self, context):
+    async def run_builtin(self, *, context):
         await self._run_commands(self.builtin_cmds, context=context)
 
     async def finished(self):
@@ -142,7 +142,7 @@ class ErrorController(CmdListController):
     cmd_check = False
 
     @with_context()
-    async def run(self, context):
+    async def run(self, *, context):
         if self.app.interactive:
             self.syslog_id = self.app.log_syslog_id
         else:
