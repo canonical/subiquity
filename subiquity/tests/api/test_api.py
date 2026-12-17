@@ -1065,6 +1065,32 @@ class TestAdd(TestAPI):
             await inst.post("/storage/v2/add_boot_partition", disk_id=d2["id"])
             # should allow both disks to get a boot partition with no Exception
 
+    @timeout()
+    async def test_add_esp_must_be_fat(self):
+        async with start_server("examples/machines/simple.json") as inst:
+            disk_id = "disk-sda"
+            resp = await inst.get("/storage/v2")
+            [sda] = match(resp["disks"], id=disk_id)
+            [gap] = sda["partitions"]
+            for fmt in ("ext4", ""):
+                data = {
+                    "disk_id": disk_id,
+                    "gap": gap,
+                    "partition": {"format": fmt, "mount": "/boot/efi"},
+                }
+                with self.assertRaises(ClientResponseError):
+                    await inst.post("/storage/v2/add_partition", data)
+
+            data = {
+                "disk_id": disk_id,
+                "gap": gap,
+                "partition": {"format": "fat32", "mount": "/boot/efi"},
+            }
+            resp = await inst.post("/storage/v2/add_partition", data)
+            [sda] = match(resp["disks"], id=disk_id)
+            [esp] = match(sda["partitions"], mount="/boot/efi")
+            self.assertEqual("fat32", esp["format"])
+
 
 class TestDelete(TestAPI):
     @timeout()
@@ -1256,6 +1282,79 @@ class TestEdit(TestAPI):
             self.assertFalse(sda3["boot"])
 
             self.assertEqual(orig_sda4, sda4)
+
+    @timeout()
+    async def test_edit_esp_must_be_fat_multi_edit(self):
+        async with start_server("examples/machines/win10.json") as inst:
+            disk_id = "disk-sda"
+
+            # Direct mount of an existing non-FAT partition at /boot/efi fails.
+            with self.assertRaises(ClientResponseError):
+                await inst.post(
+                    "/storage/v2/edit_partition",
+                    {
+                        "disk_id": disk_id,
+                        "partition": {"number": 4, "mount": "/boot/efi"},
+                    },
+                )
+
+            # Edit non-FAT -> fat32, then revert format=None while mounting at
+            # /boot/efi: reverts to the original non-FAT filesystem, so it
+            # must be rejected.
+            await inst.post(
+                "/storage/v2/edit_partition",
+                {
+                    "disk_id": disk_id,
+                    "partition": {
+                        "number": 4,
+                        "format": "fat32",
+                        "wipe": "superblock",
+                    },
+                },
+            )
+            with self.assertRaises(ClientResponseError):
+                await inst.post(
+                    "/storage/v2/edit_partition",
+                    {
+                        "disk_id": disk_id,
+                        "partition": {
+                            "number": 4,
+                            "format": None,
+                            "mount": "/boot/efi",
+                        },
+                    },
+                )
+
+            # Reverse direction: existing FAT ESP -> ext4 (unmounted), then
+            # format=None + mount=/boot/efi reverts to the original FAT
+            # filesystem and is allowed.
+            await inst.post(
+                "/storage/v2/edit_partition",
+                {
+                    "disk_id": disk_id,
+                    "partition": {
+                        "number": 1,
+                        "format": "ext4",
+                        "mount": "",
+                        "wipe": "superblock",
+                    },
+                },
+            )
+            resp = await inst.post(
+                "/storage/v2/edit_partition",
+                {
+                    "disk_id": disk_id,
+                    "partition": {
+                        "number": 1,
+                        "format": None,
+                        "mount": "/boot/efi",
+                    },
+                },
+            )
+            [sda] = match(resp["disks"], id=disk_id)
+            [sda1] = match(sda["partitions"], number=1)
+            self.assertEqual("vfat", sda1["format"])
+            self.assertEqual("/boot/efi", sda1["mount"])
 
 
 class TestReformat(TestAPI):

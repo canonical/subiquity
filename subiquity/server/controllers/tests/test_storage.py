@@ -1157,6 +1157,27 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
         self.assertTrue(self.ctrler.locked_probe_data)
         create_part.assert_called_once()
 
+    @mock.patch(MOCK_PREFIX + "gaps.at_offset")
+    async def test_v2_add_partition_POST_esp_must_be_fat(self, at_offset):
+        gap = Gap(offset=1 << 20, size=1000 << 20, usable=GapUsable.YES)
+        for fstype, allowed in (("ext4", False), ("", False), ("fat32", True)):
+            data = AddPartitionV2(
+                disk_id="dev-sda",
+                partition=Partition(format=fstype, mount="/boot/efi"),
+                gap=gap,
+            )
+            with self.subTest(fstype=fstype):
+                with mock.patch.object(self.ctrler, "create_partition") as create:
+                    if allowed:
+                        await self.ctrler.v2_add_partition_POST(data)
+                        create.assert_called_once()
+                    else:
+                        with self.assertRaisesRegex(
+                            StorageInvalidUsageError, "must be formatted as FAT"
+                        ):
+                            await self.ctrler.v2_add_partition_POST(data)
+                        create.assert_not_called()
+
     async def test_v2_delete_partition_POST_unsupported_ptable(self):
         self.ctrler.locked_probe_data = False
         self.ctrler.model, d = make_model_and_disk(ptable="unsupported")
@@ -1199,6 +1220,74 @@ class TestSubiquityControllerStorage(IsolatedAsyncioTestCase):
                     await self.ctrler.v2_edit_partition_POST(data)
         self.assertTrue(self.ctrler.locked_probe_data)
         handler.assert_not_called()
+
+    @parameterized.expand(((None, False), ("ext4", False), ("fat32", True)))
+    async def test_v2_edit_partition_POST_esp_must_be_fat(self, fmt, allowed):
+        """An existing non-FAT partition can't become the ESP unless reformatted
+        as FAT (LP: #2141786)."""
+        self.ctrler.model, d = make_model_and_disk()
+        existing = make_partition(self.ctrler.model, d, size=1000 << 20, preserve=True)
+        existing.number = 1
+        fs = make_filesystem(self.ctrler.model, existing, fstype="ext4")
+        self.ctrler.model._orig_config = self.ctrler.model._render_actions()
+        fs.preserve = True
+        data = ModifyPartitionV2(
+            disk_id=d.id,
+            partition=Partition(
+                number=1,
+                mount="/boot/efi",
+                format=fmt,
+                wipe="superblock",
+            ),
+        )
+        with (
+            mock.patch.object(self.ctrler, "partition_disk_handler") as handler,
+            mock.patch.object(self.ctrler, "get_partition", return_value=existing),
+        ):
+            if allowed:
+                await self.ctrler.v2_edit_partition_POST(data)
+                handler.assert_called_once()
+            else:
+                with self.assertRaisesRegex(
+                    StorageInvalidUsageError, "must be formatted as FAT"
+                ):
+                    await self.ctrler.v2_edit_partition_POST(data)
+                handler.assert_not_called()
+
+    @parameterized.expand(
+        (
+            ("ext4", "fat32", False),
+            ("vfat", "ext4", True),
+        )
+    )
+    async def test_v2_edit_partition_POST_esp_multi_edit_revert(
+        self, orig_fstype, intermediate_fmt, allowed
+    ):
+        """Reverting format=None restores original_fstype() when applied."""
+        self.ctrler.model, d = make_model_and_disk()
+        existing = make_partition(self.ctrler.model, d, size=1000 << 20, preserve=True)
+        existing.number = 1
+        fs = make_filesystem(self.ctrler.model, existing, fstype=orig_fstype)
+        self.ctrler.model._orig_config = self.ctrler.model._render_actions()
+        fs.preserve = True
+        fs.fstype = intermediate_fmt
+        data = ModifyPartitionV2(
+            disk_id=d.id,
+            partition=Partition(number=1, mount="/boot/efi", format=None),
+        )
+        with (
+            mock.patch.object(self.ctrler, "partition_disk_handler") as handler,
+            mock.patch.object(self.ctrler, "get_partition", return_value=existing),
+        ):
+            if allowed:
+                await self.ctrler.v2_edit_partition_POST(data)
+                handler.assert_called_once()
+            else:
+                with self.assertRaisesRegex(
+                    StorageInvalidUsageError, "must be formatted as FAT"
+                ):
+                    await self.ctrler.v2_edit_partition_POST(data)
+                handler.assert_not_called()
 
     async def test_v2_edit_partition_POST_change_pname(self):
         self.ctrler.locked_probe_data = False
