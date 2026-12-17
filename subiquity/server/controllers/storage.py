@@ -1859,9 +1859,7 @@ class StorageController(SubiquityController, StorageManipulator):
             else:
                 spec["fstype"] = data.partition.format
 
-        # create_filesystem falls back to original_fstype() when spec omits
-        # fstype, so reverting format=None (or "") restores the original fstype
-        # rather than keeping any earlier format edit.
+        # An omitted or empty fstype restores the original filesystem.
         fstype = spec.get("fstype") or partition.original_fstype()
         check_esp_fstype(spec["mount"], fstype)
 
